@@ -15,14 +15,13 @@ import { actionMeta, blankTask, describeTrigger, stepFor } from "../lib/catalog"
 import { SYSTEM_OPS } from "../lib/systemActions";
 import { keys, useSettings, useTask, useTasks } from "../lib/queries";
 import { TEMPLATES } from "../lib/templates";
-import type { Step, SystemOpKind, Task } from "../lib/types";
+import { executableSignature, findStep, replaceStep } from "../lib/steps";
+import type { SystemOpKind, Task } from "../lib/types";
 
 const STAGES = ["Basics", "When", "Steps", "Options", "Review"] as const;
 type Stage = (typeof STAGES)[number];
 
-/** What approval covers (mirrors the engine's hash: ids and names don't count). */
-export const executableSignature = (steps: Step[]) =>
-  JSON.stringify(steps.map((s) => ({ e: s.enabled, a: s.action, c: s.condition, k: s.continueOnError })));
+export { executableSignature } from "../lib/steps";
 
 /** Shared save flow: asks for approval when the executable steps changed. */
 export function useSaveTask(onSaved: (t: Task) => void) {
@@ -151,7 +150,7 @@ export function TaskEditor() {
   if (!task) return null;
   const set = (patch: Partial<Task>) => setTask({ ...task, ...patch });
   const stageIndex = STAGES.indexOf(stage);
-  const selectedStep = task.steps.find((s) => s.id === selected) ?? null;
+  const selectedStep = findStep(task.steps, selected);
   const canNext = stage !== "Basics" || task.name.trim().length > 0;
 
   return (
@@ -242,9 +241,8 @@ export function TaskEditor() {
                   <StepEditor
                     step={selectedStep}
                     currentTaskId={task.id}
-                    index={task.steps.findIndex((s) => s.id === selectedStep.id)}
                     steps={task.steps}
-                    onChange={(ns) => set({ steps: task.steps.map((s) => (s.id === ns.id ? ns : s)) })}
+                    onChange={(ns) => set({ steps: replaceStep(task.steps, ns) })}
                   />
                 </>
               ) : (

@@ -125,9 +125,9 @@ pub fn get_settings(state: State<AppState>) -> Settings {
 pub fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> Res<Settings> {
     let previous = state.engine.settings();
     // Validate side effects first so a bad hotkey doesn't leave settings half-applied.
-    if previous.emergency_hotkey != settings.emergency_hotkey {
-        if let Err(e) = crate::sync_shortcuts(&app, Some(&settings.emergency_hotkey)) {
-            let _ = crate::sync_shortcuts(&app, Some(&previous.emergency_hotkey));
+    if previous.emergency_hotkey != settings.emergency_hotkey || previous.launcher_hotkey != settings.launcher_hotkey {
+        if let Err(e) = crate::sync_shortcuts_with(&app, Some(&settings.emergency_hotkey), Some(&settings.launcher_hotkey)) {
+            let _ = crate::sync_shortcuts_with(&app, Some(&previous.emergency_hotkey), Some(&previous.launcher_hotkey));
             return Err(e);
         }
     }
@@ -192,7 +192,7 @@ pub fn restore(app: AppHandle, state: State<AppState>, path: String) -> Res<usiz
     let file = read_backup(&path)?;
     let n = state.engine.restore(file).map_err(err)?;
     let s = state.engine.settings();
-    let _ = crate::sync_shortcuts(&app, Some(&s.emergency_hotkey));
+    let _ = crate::sync_shortcuts_with(&app, Some(&s.emergency_hotkey), Some(&s.launcher_hotkey));
     let _ = crate::apply_autostart(&app, s.launch_at_login);
     Ok(n)
 }
@@ -247,4 +247,45 @@ pub fn app_info(app: AppHandle, state: State<AppState>) -> AppInfo {
 pub fn open_data_folder(app: AppHandle, state: State<AppState>) -> Res<()> {
     use tauri_plugin_opener::OpenerExt;
     app.opener().open_path(state.engine.data_dir().display().to_string(), None::<&str>).map_err(err)
+}
+
+
+#[tauri::command]
+pub fn get_prompt(state: State<AppState>, id: String) -> Option<PromptRequest> {
+    state.engine.get_prompt(&id)
+}
+
+/// `answer: None` dismisses the question. The window closes either way (also
+/// when the question already timed out).
+#[tauri::command]
+pub fn answer_prompt(app: AppHandle, state: State<AppState>, id: String, answer: Option<String>) -> bool {
+    use tauri::Manager;
+    let ok = state.engine.answer_prompt(&id, answer);
+    if let Some(w) = app.get_webview_window(&format!("prompt-{id}")) {
+        let _ = w.destroy();
+    }
+    ok
+}
+
+#[tauri::command]
+pub fn pending_prompts(state: State<AppState>) -> Vec<PromptRequest> {
+    state.engine.pending_prompts()
+}
+
+#[tauri::command]
+pub fn hide_launcher(app: AppHandle) {
+    use tauri::Manager;
+    if let Some(w) = app.get_webview_window("launcher") {
+        let _ = w.hide();
+    }
+}
+
+/// Bring the main window forward, optionally at a route such as `/tasks/abc/edit`.
+#[tauri::command]
+pub fn open_main(app: AppHandle, route: Option<String>) {
+    use tauri::Emitter;
+    crate::show_main_window(&app);
+    if let Some(r) = route {
+        let _ = app.emit_to("main", "navigate", r);
+    }
 }

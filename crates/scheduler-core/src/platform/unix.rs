@@ -120,3 +120,29 @@ pub fn kill_tree(pid: u32) {
         p.kill();
     }
 }
+
+/// Mounted removable volumes: (mount point, label). macOS: /Volumes; Linux: udisks mounts.
+pub fn drives() -> Vec<(String, String)> {
+    let user = std::env::var("USER").unwrap_or_default();
+    let roots = if cfg!(target_os = "macos") {
+        vec!["/Volumes".to_string()]
+    } else {
+        vec![format!("/media/{user}"), format!("/run/media/{user}")]
+    };
+    let mut out = Vec::new();
+    for r in roots {
+        let Ok(entries) = std::fs::read_dir(&r) else { continue };
+        for e in entries.flatten() {
+            if e.path().is_dir() {
+                let label = e.file_name().to_string_lossy().to_string();
+                out.push((format!("{}/", e.path().display()), label));
+            }
+        }
+    }
+    out
+}
+
+/// Lock/sleep notifications are not implemented on this platform yet.
+pub fn start_session_listener(_cb: fn(crate::model::SessionEvent)) -> bool {
+    false
+}

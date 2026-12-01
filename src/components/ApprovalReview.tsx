@@ -1,7 +1,9 @@
 import clsx from "clsx";
 import { ShieldAlert } from "lucide-react";
+import { Fragment } from "react";
 import { actionMeta, describeAction, describeCheck, type Risk } from "../lib/catalog";
-import type { Task } from "../lib/types";
+import { allSteps, laneStart, laneSteps, lanesOf } from "../lib/steps";
+import type { Step, Task } from "../lib/types";
 
 const RISK: Record<Risk, { label: string; cls: string }> = {
   safe: { label: "Harmless", cls: "text-ink-3" },
@@ -13,7 +15,7 @@ const RISK: Record<Risk, { label: string; cls: string }> = {
 
 /** Exactly what a task will execute, step by step, for the user to approve. */
 export function ApprovalReview({ task, allTasks }: { task: Task; allTasks: Task[] }) {
-  const destructive = task.steps.some((s) => s.enabled && actionMeta(s.action).risk === "destructive");
+  const destructive = allSteps(task.steps).some((s) => s.enabled && actionMeta(s.action).risk === "destructive");
   return (
     <div className="space-y-4">
       <p className="text-[13.5px] text-ink-2">
@@ -27,12 +29,45 @@ export function ApprovalReview({ task, allTasks }: { task: Task; allTasks: Task[
         </div>
       )}
       <ol className="divide-y divide-line rounded-lg border border-line">
-        {task.steps.map((s, i) => {
-          const meta = actionMeta(s.action);
-          const risk = RISK[meta.risk];
-          return (
-            <li key={s.id || i} className={clsx("flex gap-3 px-4 py-3", !s.enabled && "opacity-50")}>
-              <span className="num w-5 shrink-0 pt-px text-[12.5px] font-semibold text-ink-3">{i + 1}</span>
+        <ReviewRows steps={task.steps} allTasks={allTasks} prefix="" depth={0} />
+        {task.steps.length === 0 && <li className="px-4 py-3 text-[13px] text-ink-2">No steps.</li>}
+      </ol>
+    </div>
+  );
+}
+
+/** One row per step, with the steps inside If / For each blocks indented below. */
+function ReviewRows({
+  steps,
+  allTasks,
+  prefix,
+  depth,
+  lane,
+  offset = 0,
+}: {
+  steps: Step[];
+  allTasks: Task[];
+  prefix: string;
+  depth: number;
+  lane?: string;
+  offset?: number;
+}) {
+  return (
+    <>
+      {lane && (
+        <li className="py-1.5 pr-4 text-[11.5px] font-semibold tracking-wide text-ink-3 uppercase" style={{ paddingLeft: 16 + depth * 22 }}>
+          {lane}
+          {steps.length === 0 && <span className="ml-2 font-normal tracking-normal normal-case">nothing</span>}
+        </li>
+      )}
+      {steps.map((s, i) => {
+        const meta = actionMeta(s.action);
+        const risk = RISK[meta.risk];
+        const number = `${prefix}${offset + i + 1}`;
+        return (
+          <Fragment key={s.id || number}>
+            <li className={clsx("flex gap-3 py-3 pr-4", !s.enabled && "opacity-50")} style={{ paddingLeft: 16 + depth * 22 }}>
+              <span className="num w-7 shrink-0 pt-px text-[12.5px] font-semibold text-ink-3">{number}</span>
               <meta.icon className="mt-0.5 size-4 shrink-0 text-ink-2" />
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-baseline justify-between gap-x-3">
@@ -45,10 +80,20 @@ export function ApprovalReview({ task, allTasks }: { task: Task; allTasks: Task[
                 {s.condition && <p className="mt-1 text-[12px] text-ink-2">{describeCheck(s.condition)}</p>}
               </div>
             </li>
-          );
-        })}
-        {task.steps.length === 0 && <li className="px-4 py-3 text-[13px] text-ink-2">No steps.</li>}
-      </ol>
-    </div>
+            {lanesOf(s.action).map((l) => (
+              <ReviewRows
+                key={l.key}
+                steps={laneSteps(s.action, l.key)}
+                allTasks={allTasks}
+                prefix={`${number}.`}
+                offset={laneStart(s.action, l.key)}
+                depth={depth + 1}
+                lane={l.label}
+              />
+            ))}
+          </Fragment>
+        );
+      })}
+    </>
   );
 }

@@ -2,6 +2,7 @@
 //! event monitoring, persistence and logging. Has no UI dependencies so it can
 //! be hosted by the desktop app or a headless background service.
 
+pub mod archive;
 pub mod conditions;
 pub mod db;
 pub mod engine;

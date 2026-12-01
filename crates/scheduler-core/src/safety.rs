@@ -4,25 +4,49 @@ use std::path::{Component, Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use crate::model::{Action, Step, Task};
+use crate::model::{Action, LoopSource, Step, Task};
 
 /// Fingerprint of exactly what a task executes. The engine refuses to run a task
 /// whose current steps don't match the fingerprint the user approved in the UI,
 /// so imported, restored or externally modified tasks can't run unreviewed.
 pub fn approval_hash(steps: &[Step]) -> String {
-    // Hash only the executable content (actions, conditions, flags), not cosmetic ids.
-    let canonical: Vec<_> = steps
-        .iter()
-        .map(|s| serde_json::json!({
-            "enabled": s.enabled,
-            "action": s.action,
-            "condition": s.condition,
-            "continueOnError": s.continue_on_error,
-        }))
-        .collect();
-    let bytes = serde_json::to_vec(&canonical).unwrap_or_default();
+    let bytes = serde_json::to_vec(&canonical_steps(steps)).unwrap_or_default();
     hex::encode(Sha256::digest(&bytes))
 }
+
+/// Only the executable content (actions, conditions, flags), not cosmetic ids or
+/// names, including the steps nested inside If / For each blocks.
+fn canonical_steps(steps: &[Step]) -> serde_json::Value {
+    serde_json::Value::Array(
+        steps
+            .iter()
+            .map(|s| {
+                let mut action = serde_json::to_value(&s.action).unwrap_or_default();
+                if let Some(obj) = action.as_object_mut() {
+                    match &s.action {
+                        Action::If { then_steps, else_steps, .. } => {
+                            obj.insert("thenSteps".into(), canonical_steps(then_steps));
+                            obj.insert("elseSteps".into(), canonical_steps(else_steps));
+                        }
+                        Action::ForEach { steps, .. } => {
+                            obj.insert("steps".into(), canonical_steps(steps));
+                        }
+                        _ => {}
+                    }
+                }
+                serde_json::json!({
+                    "enabled": s.enabled,
+                    "action": action,
+                    "condition": s.condition,
+                    "continueOnError": s.continue_on_error,
+                })
+            })
+            .collect(),
+    )
+}
+
+/// Blocks inside blocks deeper than this are rejected.
+pub const MAX_BLOCK_DEPTH: usize = 4;
 
 /// Lexically normalize a path (resolve `.` and `..`) without touching the disk.
 pub fn normalize(path: &Path) -> PathBuf {
@@ -149,17 +173,38 @@ pub fn validate_task(task: &Task) -> Result<(), String> {
     for (i, trigger) in task.triggers.iter().enumerate() {
         crate::schedule::validate(trigger).map_err(|e| format!("Trigger {}: {e}", i + 1))?;
     }
-    for (i, step) in task.steps.iter().enumerate() {
-        validate_action(&step.action).map_err(|e| format!("Step {}: {e}", i + 1))?;
+    validate_steps(&task.steps, "", 0, 0)
+}
+
+/// Step labels match the UI: "2.1" inside step 2; Otherwise continues after
+/// Then ("2.3" when Then has two steps).
+fn validate_steps(steps: &[Step], prefix: &str, offset: usize, depth: usize) -> Result<(), String> {
+    if depth > MAX_BLOCK_DEPTH {
+        return Err(format!("Blocks can be nested at most {MAX_BLOCK_DEPTH} levels deep"));
+    }
+    for (i, step) in steps.iter().enumerate() {
+        let label = format!("{prefix}{}", offset + i + 1);
+        validate_action(&step.action).map_err(|e| format!("Step {label}: {e}"))?;
         if let Some(cond) = &step.condition {
-            if let crate::model::Check::ProcessRunning { process } = &cond.check {
-                if !valid_process_name(process) {
-                    return Err(format!("Step {}: invalid process name in condition", i + 1));
-                }
+            validate_condition(cond).map_err(|e| format!("Step {label}: {e}"))?;
+        }
+        match &step.action {
+            Action::If { then_steps, else_steps, .. } => {
+                validate_steps(then_steps, &format!("{label}."), 0, depth + 1)?;
+                validate_steps(else_steps, &format!("{label}."), then_steps.len(), depth + 1)?;
             }
+            Action::ForEach { steps, .. } => validate_steps(steps, &format!("{label}."), 0, depth + 1)?,
+            _ => {}
         }
     }
     Ok(())
+}
+
+fn validate_condition(cond: &crate::model::Condition) -> Result<(), String> {
+    match &cond.check {
+        crate::model::Check::ProcessRunning { process } if !valid_process_name(process) => Err("invalid process name in condition".into()),
+        _ => Ok(()),
+    }
 }
 
 fn require(value: &str, what: &str) -> Result<(), String> {
@@ -204,6 +249,48 @@ pub fn validate_action(action: &Action) -> Result<(), String> {
             if valid_service_name(name) { Ok(()) } else { Err("Invalid service name".into()) }
         }
         Action::System { op } => validate_system(op),
+        Action::Ask { title, choices, input, default_answer, timeout_secs, .. } => {
+            require(title, "Question")?;
+            if !input {
+                if choices.is_empty() || choices.len() > 5 {
+                    return Err("Give 1 to 5 answers to choose from".into());
+                }
+                if choices.iter().any(|c| c.trim().is_empty() || c.len() > 40) {
+                    return Err("Answers must be 1-40 characters".into());
+                }
+                if !default_answer.is_empty() && !choices.iter().any(|c| c == default_answer) {
+                    return Err("The answer used when nobody responds must be one of the choices".into());
+                }
+            }
+            if *timeout_secs > 86_400 {
+                return Err("Wait at most 24 hours for an answer".into());
+            }
+            Ok(())
+        }
+        Action::If { when, .. } => validate_condition(when),
+        Action::ForEach { source, max_items, .. } => {
+            match source {
+                LoopSource::Files { folder, pattern, .. } => {
+                    require(folder, "Folder")?;
+                    for p in pattern.split([';', ',']).map(str::trim).filter(|p| !p.is_empty()) {
+                        glob::Pattern::new(p).map_err(|_| format!("Invalid file pattern \"{p}\""))?;
+                    }
+                }
+                LoopSource::Lines { text } => require(text, "Text")?,
+            }
+            if *max_items == 0 || *max_items > 100_000 {
+                return Err("The item limit must be 1-100000".into());
+            }
+            Ok(())
+        }
+        Action::Zip { source, destination, .. } => {
+            require(source, "What to zip")?;
+            require(destination, "Archive")
+        }
+        Action::Unzip { archive, destination, .. } => {
+            require(archive, "Archive")?;
+            require(destination, "Destination folder")
+        }
         Action::HttpRequest { url, headers, timeout_secs, .. } => {
             require(url, "Address")?;
             // Addresses built from variables are checked when the step runs.
@@ -270,6 +357,31 @@ mod tests {
         assert_eq!(approval_hash(&a), approval_hash(&b));
         b[0].action = Action::Wait { seconds: 2 };
         assert_ne!(approval_hash(&a), approval_hash(&b));
+    }
+
+    #[test]
+    fn hash_covers_nested_steps_but_not_their_names() {
+        use crate::model::{Check, Condition};
+        let block = |inner: Step| {
+            vec![step(Action::If {
+                when: Condition { check: Check::PreviousStepSucceeded, negate: false },
+                then_steps: vec![inner],
+                else_steps: vec![],
+            })]
+        };
+        let a = block(step(Action::Wait { seconds: 1 }));
+        let mut renamed = step(Action::Wait { seconds: 1 });
+        renamed.id = "other".into();
+        renamed.name = "pause".into();
+        assert_eq!(approval_hash(&a), approval_hash(&block(renamed)));
+        assert_ne!(approval_hash(&a), approval_hash(&block(step(Action::Wait { seconds: 5 }))));
+        // Existing (flat) tasks keep their approval: same canonical form as before.
+        let flat = vec![step(Action::Wait { seconds: 1 })];
+        let old = serde_json::to_vec(&vec![serde_json::json!({
+            "enabled": true, "action": flat[0].action, "condition": None::<Condition>, "continueOnError": false,
+        })])
+        .unwrap();
+        assert_eq!(approval_hash(&flat), hex::encode(Sha256::digest(&old)));
     }
 
     #[cfg(windows)]

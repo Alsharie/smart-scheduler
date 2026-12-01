@@ -268,6 +268,42 @@ export function TriggerFields({ trigger, onChange }: { trigger: Trigger; onChang
           )}
         </div>
       );
+    case "drive":
+      return (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-end gap-4">
+            <Field label="When a drive is" className="w-44">
+              <Select value={trigger.event} onChange={(e) => set({ event: e.target.value as "connected" })}>
+                <option value="connected">connected</option>
+                <option value="removed">removed</option>
+              </Select>
+            </Field>
+            <Field label="Drive name" className="w-56" hint="Leave empty for any drive">
+              <Input value={trigger.label} onChange={(e) => set({ label: e.target.value })} placeholder="BACKUP" />
+            </Field>
+          </div>
+          <p className="text-[12px] text-ink-3">
+            USB sticks, external disks and memory cards. The drive name is the label shown in File Explorer. Steps can use {"{{drive}}"} (e.g. E:\)
+            and {"{{driveLabel}}"}.
+          </p>
+        </div>
+      );
+    case "session":
+      return (
+        <div className="space-y-3">
+          <Field label="When" className="w-64">
+            <Select value={trigger.event} onChange={(e) => set({ event: e.target.value as "lock" })}>
+              <option value="lock">the screen is locked</option>
+              <option value="unlock">the screen is unlocked</option>
+              <option value="sleep">the PC goes to sleep</option>
+              <option value="wake">the PC wakes from sleep</option>
+            </Select>
+          </Field>
+          {trigger.event === "sleep" && (
+            <p className="text-[12px] text-ink-3">Windows gives apps only a moment before sleeping, so keep these steps quick (mute, pause media, lock).</p>
+          )}
+        </div>
+      );
     case "systemCondition": {
       const unit = trigger.metric === "idleSeconds" ? "sec" : "%";
       return (

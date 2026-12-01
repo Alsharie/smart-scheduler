@@ -1,8 +1,10 @@
-//! Event monitoring: process start/stop, folder changes and system conditions.
+//! Event monitoring: processes, folders, system conditions, network, power,
+//! drives and session (lock/unlock/sleep/wake) events.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
@@ -63,6 +65,20 @@ pub fn describe(t: &Trigger) -> (String, String) {
             };
             ("power".into(), text)
         }
+        Trigger::Drive { event, label } => {
+            let what = if label.trim().is_empty() { "a USB drive or memory card".to_string() } else { format!("the drive \"{label}\"") };
+            let verb = if *event == DriveEvent::Connected { "is connected" } else { "is removed" };
+            ("drive".into(), format!("When {what} {verb}"))
+        }
+        Trigger::Session { event } => {
+            let text = match event {
+                SessionEvent::Lock => "When the screen is locked",
+                SessionEvent::Unlock => "When the screen is unlocked",
+                SessionEvent::Sleep => "When the PC goes to sleep",
+                SessionEvent::Wake => "When the PC wakes from sleep",
+            };
+            ("session".into(), text.to_string())
+        }
         Trigger::Startup { delay_secs } => ("startup".into(), format!("At system startup{}", delay_text(*delay_secs))),
         Trigger::Logon { delay_secs } => ("logon".into(), format!("When you sign in{}", delay_text(*delay_secs))),
         _ => ("time".into(), "Scheduled".into()),
@@ -78,6 +94,8 @@ pub fn spawn(engine: Engine) {
     engine.runtime().spawn(async move { poll_loop(e).await });
     let e = engine.clone();
     engine.runtime().spawn(async move { file_loop(e).await });
+    let e = engine.clone();
+    engine.runtime().spawn(async move { event_loop(e).await });
 }
 
 fn set_info(engine: &Engine, key: (String, usize), f: impl FnOnce(&mut MonitorInfo)) {
@@ -483,5 +501,160 @@ async fn file_loop(engine: Engine) {
                 fire(&engine, &mut limiter, task, *idx, "file changed", ctx);
             }
         }
+    }
+}
+
+// ------------------------------------------------------ drives + session
+
+/// OS events delivered to the event loop (also used by tests to simulate them).
+#[derive(Debug, Clone)]
+pub enum SystemEvent {
+    Session(SessionEvent),
+    Drive { event: DriveEvent, root: String, label: String },
+}
+
+fn bus() -> &'static tokio::sync::broadcast::Sender<SystemEvent> {
+    static BUS: OnceLock<tokio::sync::broadcast::Sender<SystemEvent>> = OnceLock::new();
+    BUS.get_or_init(|| tokio::sync::broadcast::channel(64).0)
+}
+
+pub fn publish(ev: SystemEvent) {
+    let _ = bus().send(ev);
+}
+
+fn publish_session(ev: SessionEvent) {
+    publish(SystemEvent::Session(ev));
+}
+
+fn drive_text(root: &str, label: &str) -> String {
+    if label.is_empty() { root.to_string() } else { format!("{root} ({label})") }
+}
+
+/// Drives added and removed between two snapshots (root → label).
+fn drive_changes(prev: &HashMap<String, String>, now: &HashMap<String, String>) -> Vec<SystemEvent> {
+    let mut out = Vec::new();
+    for (root, label) in now {
+        if prev.get(root) != Some(label) {
+            out.push(SystemEvent::Drive { event: DriveEvent::Connected, root: root.clone(), label: label.clone() });
+        }
+    }
+    for (root, label) in prev {
+        if now.get(root) != Some(label) {
+            out.push(SystemEvent::Drive { event: DriveEvent::Removed, root: root.clone(), label: label.clone() });
+        }
+    }
+    out
+}
+
+async fn event_loop(engine: Engine) {
+    let mut rx = bus().subscribe();
+    let session_ok = crate::platform::start_session_listener(publish_session);
+    let mut limiter = RateLimiter { fires: HashMap::new() };
+    let mut version = 0;
+    let mut tasks: Vec<Task> = Vec::new();
+    let mut drives_prev: Option<HashMap<String, String>> = None;
+
+    loop {
+        let v = engine.inner().tasks_version.load(Ordering::SeqCst);
+        if v != version {
+            version = v;
+            tasks = engine.list_tasks().unwrap_or_default();
+            tasks.retain(|t| t.enabled && t.triggers.iter().any(|tr| matches!(tr, Trigger::Drive { .. } | Trigger::Session { .. })));
+            for task in &tasks {
+                for (idx, trig) in task.triggers.iter().enumerate() {
+                    if matches!(trig, Trigger::Session { .. }) {
+                        set_info(&engine, (task.id.clone(), idx), |i| {
+                            i.active = session_ok;
+                            i.detail = Some(if session_ok { "Listening".into() } else { "Not available on this system yet".into() });
+                        });
+                    }
+                }
+            }
+        }
+        let wants_drives = tasks.iter().any(|t| t.triggers.iter().any(|tr| matches!(tr, Trigger::Drive { .. })));
+
+        tokio::select! {
+            ev = rx.recv() => {
+                let ev = match ev {
+                    Ok(ev) => ev,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                };
+                handle_system_event(&engine, &mut limiter, &tasks, &ev);
+            }
+            _ = tokio::time::sleep(POLL) => {
+                if !wants_drives {
+                    drives_prev = None;
+                    continue;
+                }
+                let now: HashMap<String, String> = tokio::task::spawn_blocking(crate::platform::drives)
+                    .await
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect();
+                if let Some(prev) = &drives_prev {
+                    for ev in drive_changes(prev, &now) {
+                        publish(ev);
+                    }
+                }
+                let mut list: Vec<String> = now.iter().map(|(r, l)| drive_text(r, l)).collect();
+                list.sort();
+                for task in &tasks {
+                    for (idx, trig) in task.triggers.iter().enumerate() {
+                        if matches!(trig, Trigger::Drive { .. }) {
+                            let detail = format!("Drives now: {}", if list.is_empty() { "none".to_string() } else { list.join(", ") });
+                            set_info(&engine, (task.id.clone(), idx), |i| {
+                                i.active = true;
+                                i.detail = Some(detail);
+                            });
+                        }
+                    }
+                }
+                drives_prev = Some(now);
+            }
+            _ = engine.inner().shutdown.cancelled() => return,
+        }
+    }
+}
+
+fn handle_system_event(engine: &Engine, limiter: &mut RateLimiter, tasks: &[Task], ev: &SystemEvent) {
+    for task in tasks {
+        for (idx, trig) in task.triggers.iter().enumerate() {
+            match (trig, ev) {
+                (Trigger::Session { event }, SystemEvent::Session(e)) if event == e => {
+                    let ctx = RunContext { source: e.source().into(), ..Default::default() };
+                    fire(engine, limiter, task, idx, e.source(), ctx);
+                }
+                (Trigger::Drive { event, label: want }, SystemEvent::Drive { event: e, root, label })
+                    if event == e && (want.trim().is_empty() || want.trim().eq_ignore_ascii_case(label.trim())) =>
+                {
+                    let source = if *e == DriveEvent::Connected { "drive connected" } else { "drive removed" };
+                    let ctx = RunContext {
+                        source: source.into(),
+                        drive: Some(root.clone()),
+                        drive_label: Some(label.clone()),
+                        ..Default::default()
+                    };
+                    fire(engine, limiter, task, idx, source, ctx);
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_added_and_removed_drives() {
+        let prev: HashMap<String, String> = [("C:\\".to_string(), "Windows".to_string()), ("E:\\".to_string(), "OLD".to_string())].into();
+        let now: HashMap<String, String> = [("C:\\".to_string(), "Windows".to_string()), ("F:\\".to_string(), "CAMERA".to_string())].into();
+        let changes = drive_changes(&prev, &now);
+        assert_eq!(changes.len(), 2);
+        assert!(changes.iter().any(|c| matches!(c, SystemEvent::Drive { event: DriveEvent::Connected, root, label } if root == "F:\\" && label == "CAMERA")));
+        assert!(changes.iter().any(|c| matches!(c, SystemEvent::Drive { event: DriveEvent::Removed, root, .. } if root == "E:\\")));
+        assert!(drive_changes(&now, &now).is_empty());
     }
 }

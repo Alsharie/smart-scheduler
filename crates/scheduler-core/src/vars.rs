@@ -7,6 +7,8 @@
 //! | `{{task}}` `{{trigger}}` `{{home}}` | task name · what started the run · profile folder |
 //! | `{{file}}` `{{fileName}}`     | file that fired a folder trigger           |
 //! | `{{process}}`                 | program that fired a process trigger       |
+//! | `{{drive}}` `{{driveLabel}}`  | drive that fired a drive trigger (`E:\`, label) |
+//! | `{{item}}` `{{itemName}}` `{{itemStem}}` `{{itemIndex}}` | current item of a "For each" loop |
 //! | `{{stepN.output}}`            | output of step N (command stdout, response body, …) |
 //! | `{{stepN.status}}`            | HTTP status of step N                      |
 //! | `{{stepN.exitCode}}` `{{stepN.ok}}` | exit code · true/false               |
@@ -38,6 +40,11 @@ pub struct RunContext {
     pub source: String,
     pub file: Option<String>,
     pub process: Option<String>,
+    pub drive: Option<String>,
+    pub drive_label: Option<String>,
+    /// Current "For each" item and its 1-based position.
+    pub item: Option<String>,
+    pub item_index: usize,
     /// Results of top-level steps, keyed by 1-based step number.
     pub steps: HashMap<usize, StepVars>,
     pub prev: Option<StepVars>,
@@ -102,6 +109,16 @@ fn dynamic_value(key: &str, ctx: &RunContext) -> Option<String> {
             return Some(std::path::Path::new(&f).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
         }
         "process" => return Some(ctx.process.clone().unwrap_or_default()),
+        "drive" => return Some(ctx.drive.clone().unwrap_or_default()),
+        "driveLabel" => return Some(ctx.drive_label.clone().unwrap_or_default()),
+        "item" => return Some(ctx.item.clone().unwrap_or_default()),
+        "itemName" | "itemStem" => {
+            let item = ctx.item.clone().unwrap_or_default();
+            let p = std::path::Path::new(&item);
+            let part = if key == "itemName" { p.file_name() } else { p.file_stem() };
+            return Some(part.map(|n| n.to_string_lossy().to_string()).unwrap_or(item));
+        }
+        "itemIndex" => return Some(if ctx.item.is_some() { ctx.item_index.to_string() } else { String::new() }),
         _ => {}
     }
     if let Some(rest) = key.strip_prefix("prev.") {
@@ -115,7 +132,7 @@ fn dynamic_value(key: &str, ctx: &RunContext) -> Option<String> {
 }
 
 fn is_dynamic_key(key: &str) -> bool {
-    matches!(key, "file" | "fileName" | "process")
+    matches!(key, "file" | "fileName" | "process" | "drive" | "driveLabel" | "item" | "itemName" | "itemStem" | "itemIndex")
         || key.starts_with("prev.")
         || key.strip_prefix("step").and_then(|r| r.split_once('.')).is_some_and(|(n, _)| n.parse::<usize>().is_ok())
 }
@@ -205,7 +222,12 @@ pub fn standard_env(ctx: &RunContext) -> Vec<(String, String)> {
         ("SS_TRIGGER".to_string(), ctx.source.clone()),
         ("SS_FILE".to_string(), ctx.file.clone().unwrap_or_default()),
         ("SS_PROCESS".to_string(), ctx.process.clone().unwrap_or_default()),
+        ("SS_DRIVE".to_string(), ctx.drive.clone().unwrap_or_default()),
     ];
+    if let Some(item) = &ctx.item {
+        env.push(("SS_ITEM".into(), truncate_env(item)));
+        env.push(("SS_ITEM_INDEX".into(), ctx.item_index.to_string()));
+    }
     if let Some(p) = &ctx.prev {
         env.push(("SS_PREV_OUTPUT".into(), truncate_env(&p.output)));
         env.push(("SS_PREV_STATUS".into(), p.status.map(|s| s.to_string()).unwrap_or_default()));
@@ -278,5 +300,19 @@ mod tests {
         assert_eq!(cmd, "type !SS_VAR_1!");
         let (cmd, _) = expand_for_shell("cat \"{{step1.output}}\"", &ctx(), Shell::Bash);
         assert_eq!(cmd, "cat \"${SS_VAR_1}\"");
+    }
+
+    #[test]
+    fn loop_items() {
+        let mut c = ctx();
+        assert_eq!(expand("[{{item}}|{{itemIndex}}]", &c), "[|]");
+        c.item = Some("D:/in/report.final.pdf".into());
+        c.item_index = 3;
+        assert_eq!(expand("{{itemName}}|{{itemStem}}|{{itemIndex}}", &c), "report.final.pdf|report.final|3");
+        let (cmd, env) = expand_for_shell("echo {{itemName}}", &c, Shell::Cmd);
+        assert_eq!(cmd, "echo !SS_VAR_1!");
+        assert_eq!(env[0].1, "report.final.pdf");
+        c.item = Some("just a line".into());
+        assert_eq!(expand("{{itemName}}", &c), "just a line");
     }
 }

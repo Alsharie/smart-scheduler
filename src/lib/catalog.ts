@@ -33,6 +33,13 @@ import {
   Wifi,
   BatteryCharging,
   CircleStop,
+  MessageCircleQuestionMark,
+  Split,
+  Repeat2,
+  FileArchive,
+  PackageOpen,
+  Usb,
+  LockKeyhole,
 } from "lucide-react";
 import type { Action, ActionType, Check, CompareOp, Step, Task, Trigger, TriggerType } from "./types";
 import { formatTime, localNow } from "./format";
@@ -48,7 +55,7 @@ export interface ActionMeta {
   label: string;
   hint: string;
   icon: LucideIcon;
-  group: "Apps & web" | "Run code" | "Files" | "Feedback" | "Flow & system";
+  group: "Apps & web" | "Run code" | "Files" | "Feedback" | "Logic" | "Flow & system";
   risk: Risk;
   make: () => Action;
 }
@@ -190,6 +197,51 @@ export const ACTIONS: Record<ActionType, ActionMeta> = {
     risk: "changes",
     make: () => ({ type: "httpRequest", method: "GET", url: "https://", headers: "", body: "", timeoutSecs: 30, failOnErrorStatus: true, saveTo: "" }),
   },
+  ask: {
+    label: "Ask me",
+    hint: "A question with buttons or a text box",
+    icon: MessageCircleQuestionMark,
+    group: "Logic",
+    risk: "safe",
+    make: () => ({ type: "ask", title: "Continue?", message: "", choices: ["Yes", "No"], input: false, defaultAnswer: "", timeoutSecs: 0 }),
+  },
+  if: {
+    label: "If / otherwise",
+    hint: "Run different steps depending on a condition",
+    icon: Split,
+    group: "Logic",
+    risk: "safe",
+    make: () => ({
+      type: "if",
+      when: { type: "compare", left: "{{prev.output}}", op: "equals", right: "Yes", negate: false },
+      thenSteps: [],
+      elseSteps: [],
+    }),
+  },
+  forEach: {
+    label: "For each",
+    hint: "Repeat steps for every file or line",
+    icon: Repeat2,
+    group: "Logic",
+    risk: "safe",
+    make: () => ({ type: "forEach", source: { kind: "files", folder: "", pattern: "", recursive: false, includeFolders: false }, steps: [], maxItems: 1000 }),
+  },
+  zip: {
+    label: "Zip files",
+    hint: "Compress files or a folder into a .zip",
+    icon: FileArchive,
+    group: "Files",
+    risk: "changes",
+    make: () => ({ type: "zip", source: "", destination: "", overwrite: false }),
+  },
+  unzip: {
+    label: "Unzip an archive",
+    hint: "Extract a .zip into a folder",
+    icon: PackageOpen,
+    group: "Files",
+    risk: "changes",
+    make: () => ({ type: "unzip", archive: "", destination: "", overwrite: false }),
+  },
   service: {
     label: "Start or stop a service",
     hint: "Approved Windows services only",
@@ -200,7 +252,10 @@ export const ACTIONS: Record<ActionType, ActionMeta> = {
   },
 };
 
-export const ACTION_GROUPS = ["Apps & web", "Run code", "Files", "Feedback", "Flow & system"] as const;
+export const ACTION_GROUPS = ["Logic", "Apps & web", "Run code", "Files", "Feedback", "Flow & system"] as const;
+
+/** Actions that contain their own lists of steps. */
+export const BLOCK_TYPES: ActionType[] = ["if", "forEach"];
 
 export function newStep(type: ActionType): Step {
   return { id: crypto.randomUUID(), enabled: true, name: "", action: ACTIONS[type].make(), condition: null, continueOnError: false };
@@ -263,6 +318,20 @@ export function describeAction(a: Action, tasks?: Task[]): string {
       return describeSystemOp(a.op);
     case "httpRequest":
       return `${a.method} ${a.url || "…"}`;
+    case "ask":
+      return a.input ? `Ask “${a.title || "…"}” (typed answer)` : `Ask “${a.title || "…"}”: ${a.choices.join(" / ") || "…"}`;
+    case "if": {
+      const cond = describeCheck(a.when).replace(/^only if (not: )?/, (_m, not) => (not ? "not: " : ""));
+      return `If ${cond}`;
+    }
+    case "forEach":
+      return a.source.kind === "files"
+        ? `For each ${a.source.pattern || "file"} in ${a.source.folder || "…"}${a.source.recursive ? " and subfolders" : ""}`
+        : `For each line of ${a.source.text.length > 40 ? `${a.source.text.slice(0, 40)}…` : a.source.text || "…"}`;
+    case "zip":
+      return `Zip ${a.source || "…"} into ${a.destination || "…"}`;
+    case "unzip":
+      return `Unzip ${a.archive || "…"} into ${a.destination || "…"}`;
   }
 }
 
@@ -313,6 +382,8 @@ export const TRIGGERS: Record<TriggerType, TriggerMeta> = {
   hotkey: { label: "When I press a shortcut", icon: Keyboard, kind: "event", make: () => ({ type: "hotkey", accelerator: "" }) },
   network: { label: "When the network changes", icon: Wifi, kind: "event", make: () => ({ type: "network", event: "wifiConnected", ssid: "" }) },
   power: { label: "When the power source changes", icon: BatteryCharging, kind: "event", make: () => ({ type: "power", event: "unplugged", threshold: 20 }) },
+  drive: { label: "When a USB drive is connected", icon: Usb, kind: "event", make: () => ({ type: "drive", event: "connected", label: "" }) },
+  session: { label: "When I lock or wake the PC", icon: LockKeyhole, kind: "event", make: () => ({ type: "session", event: "lock" }) },
   systemCondition: {
     label: "When a system condition is met",
     icon: Cpu,
@@ -322,7 +393,7 @@ export const TRIGGERS: Record<TriggerType, TriggerMeta> = {
 };
 
 export const TIME_TRIGGERS: TriggerType[] = ["once", "interval", "daily", "weekly", "monthly", "yearly", "cron"];
-export const EVENT_TRIGGERS: TriggerType[] = ["hotkey", "startup", "logon", "network", "power", "processStarted", "processStopped", "fileChanged", "systemCondition"];
+export const EVENT_TRIGGERS: TriggerType[] = ["hotkey", "startup", "logon", "session", "drive", "network", "power", "processStarted", "processStopped", "fileChanged", "systemCondition"];
 
 export const DAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 export const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -392,6 +463,17 @@ export function describeTrigger(t: Trigger): string {
         pluggedIn: "When the charger is plugged in",
         unplugged: "When the charger is unplugged",
         batteryBelow: `When the battery drops below ${t.threshold}%`,
+      }[t.event];
+    case "drive": {
+      const what = t.label ? `the drive “${t.label}”` : "a USB drive or memory card";
+      return `When ${what} is ${t.event === "connected" ? "connected" : "removed"}`;
+    }
+    case "session":
+      return {
+        lock: "When the screen is locked",
+        unlock: "When the screen is unlocked",
+        sleep: "When the PC goes to sleep",
+        wake: "When the PC wakes from sleep",
       }[t.event];
     case "systemCondition": {
       const unit = t.metric === "idleSeconds" ? " s" : "%";

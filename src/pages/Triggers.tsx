@@ -17,6 +17,8 @@ const KIND_TO_TYPE: Record<string, TriggerType> = {
   hotkey: "hotkey",
   network: "network",
   power: "power",
+  drive: "drive",
+  session: "session",
 };
 
 export function Triggers() {
@@ -97,6 +99,8 @@ export function Triggers() {
                 hotkey: "A keyboard shortcut that works anywhere, even with this window closed.",
                 network: "Joining or leaving a Wi-Fi network, or the internet going down and coming back.",
                 power: "Charger plugged in or unplugged, or the battery running low.",
+                drive: "A USB stick, external disk or memory card is plugged in or removed.",
+                session: "You lock or unlock the screen, or the PC goes to sleep or wakes up.",
                 startup: "Once per boot, when Smart Scheduler starts with Windows.",
                 logon: "Each time you sign in to Windows.",
                 processStarted: "Checks running programs every 2 seconds.",

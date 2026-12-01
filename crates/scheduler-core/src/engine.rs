@@ -46,6 +46,9 @@ pub(crate) struct MonitorInfo {
     pub last_fired_at: Option<DateTime<Utc>>,
 }
 
+/// A question and the channel its answer (or `None` for dismissed) goes to.
+pub(crate) type PendingPrompt = (PromptRequest, tokio::sync::oneshot::Sender<Option<String>>);
+
 pub struct Inner {
     pub db: Db,
     pub host: Arc<dyn Host>,
@@ -58,6 +61,8 @@ pub struct Inner {
     pub(crate) tasks_version: AtomicU64,
     pub(crate) shutdown: CancellationToken,
     started_at: DateTime<Utc>,
+    /// Questions from "Ask" steps waiting for an answer.
+    pub(crate) prompts: Mutex<HashMap<String, PendingPrompt>>,
 }
 
 impl Inner {
@@ -138,6 +143,7 @@ impl Engine {
             tasks_version: AtomicU64::new(1),
             shutdown: CancellationToken::new(),
             started_at: Utc::now(),
+            prompts: Mutex::new(HashMap::new()),
         });
         let engine = Engine { inner, rt: Arc::new(rt) };
 
@@ -385,6 +391,7 @@ impl Engine {
             ctx,
             options: task.options.clone(),
             stack: vec![task.id.clone()],
+            list_prefix: String::new(),
         };
         let outcome = exec.run_steps(&task.steps, "").await;
         let was_timeout = timed_out.load(Ordering::SeqCst);
@@ -480,6 +487,37 @@ impl Engine {
             return;
         }
         let _ = self.spawn_run(task.clone(), source, ctx);
+    }
+
+    // ---------------------------------------------------------------- prompts
+
+    /// Questions currently waiting for an answer, oldest first.
+    pub fn pending_prompts(&self) -> Vec<PromptRequest> {
+        let mut v: Vec<PromptRequest> =
+            self.inner.prompts.lock().unwrap_or_else(|e| e.into_inner()).values().map(|(p, _)| p.clone()).collect();
+        v.sort_by_key(|p| p.created_at);
+        v
+    }
+
+    pub fn get_prompt(&self, id: &str) -> Option<PromptRequest> {
+        self.inner.prompts.lock().unwrap_or_else(|e| e.into_inner()).get(id).map(|(p, _)| p.clone())
+    }
+
+    /// Answer a question. `None` means the user dismissed it. Returns false when
+    /// the question is no longer waiting (answered, timed out or cancelled).
+    pub fn answer_prompt(&self, id: &str, answer: Option<String>) -> bool {
+        let entry = self.inner.prompts.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+        match entry {
+            Some((_, tx)) => tx.send(answer).is_ok(),
+            None => false,
+        }
+    }
+
+    /// Deliver a simulated OS event (screen lock, drive connected, …) to the
+    /// event triggers. Used by tests and diagnostics.
+    #[doc(hidden)]
+    pub fn simulate_event(&self, ev: crate::monitors::SystemEvent) {
+        crate::monitors::publish(ev);
     }
 
     // ------------------------------------------------------------- public API

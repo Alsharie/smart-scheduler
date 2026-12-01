@@ -192,7 +192,20 @@ export function SettingsPage() {
           <SettingRow title="Allow PowerShell scripts" description="Run .ps1 files even if this PC's execution policy blocks scripts. Applies only to scripts started by Smart Scheduler.">
             <Switch checked={s.permissions.powershellBypass} label="Allow PowerShell scripts" onChange={(powershellBypass) => setPerm({ powershellBypass })} />
           </SettingRow>
-          <HotkeyRow value={s.emergencyHotkey} onSave={(emergencyHotkey) => update({ emergencyHotkey })} />
+          <HotkeyRow
+            title="Emergency stop shortcut"
+            description="Works system-wide: cancels every running automation and pauses all schedules. Leave empty to turn off."
+            placeholder="CommandOrControl+Alt+Shift+X"
+            value={s.emergencyHotkey}
+            onSave={(emergencyHotkey) => update({ emergencyHotkey })}
+          />
+          <HotkeyRow
+            title="Quick launcher shortcut"
+            description="Opens a search box from anywhere: type a task or action name and press Enter to run it. Leave empty to turn off."
+            placeholder="CommandOrControl+Alt+Space"
+            value={s.launcherHotkey}
+            onSave={(launcherHotkey) => update({ launcherHotkey })}
+          />
         </Section>
 
         <Secrets />
@@ -257,11 +270,23 @@ export function SettingsPage() {
   );
 }
 
-function HotkeyRow({ value, onSave }: { value: string; onSave: (v: string) => void }) {
+function HotkeyRow({
+  title,
+  description,
+  placeholder,
+  value,
+  onSave,
+}: {
+  title: string;
+  description: string;
+  placeholder: string;
+  value: string;
+  onSave: (v: string) => void;
+}) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
   return (
-    <SettingRow title="Emergency stop shortcut" description="Works system-wide: cancels every running automation and pauses all schedules. Leave empty to turn off.">
+    <SettingRow title={title} description={description}>
       <form
         className="flex gap-1.5"
         onSubmit={(e) => {
@@ -269,7 +294,7 @@ function HotkeyRow({ value, onSave }: { value: string; onSave: (v: string) => vo
           onSave(draft.trim());
         }}
       >
-        <Input mono className="w-64" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="CommandOrControl+Alt+Shift+X" />
+        <Input mono className="w-64" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={placeholder} aria-label={title} />
         <Button type="submit" disabled={draft === value}>
           Save
         </Button>

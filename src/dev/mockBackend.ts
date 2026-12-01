@@ -156,6 +156,60 @@ const tasks: Task[] = [
     lastStatus: "success",
     nextRunAt: iso(5),
   },
+  {
+    id: "t8",
+    name: "Ask before shutting down",
+    description: "",
+    enabled: true,
+    triggers: [{ type: "daily", time: "23:00:00" }],
+    steps: [
+      step("a1", { type: "ask", title: "Shut down the PC now?", message: "Save your work first.", choices: ["Shut down", "In 30 minutes", "Not tonight"], input: false, defaultAnswer: "Shut down", timeoutSecs: 120 }),
+      step("a2", {
+        type: "if",
+        when: { type: "compare", left: "{{step1.output}}", op: "equals", right: "Shut down", negate: false },
+        thenSteps: [step("a3", { type: "system", op: { kind: "shutdown", delaySecs: 60, force: false } })],
+        elseSteps: [step("a4", { type: "notify", title: "Okay, not now", message: "Answer: {{step1.output}}" })],
+      }),
+      step("a5", {
+        type: "forEach",
+        source: { kind: "files", folder: "%USERPROFILE%\\Downloads", pattern: "*.tmp;*.part", recursive: false, includeFolders: false },
+        steps: [step("a6", { type: "deletePath", path: "{{item}}", recursive: false, permanent: false, olderThanDays: 1 })],
+        maxItems: 1000,
+      }, { name: "Tidy Downloads" }),
+      step("a7", { type: "zip", source: "%USERPROFILE%\\Documents\\Notes", destination: "%USERPROFILE%\\Backups\\Notes-{{date}}.zip", overwrite: false }),
+    ],
+    options: opts,
+    approvedHash: "x",
+    approved: true,
+    createdAt: iso(-9000),
+    updatedAt: iso(-900),
+    lastRunAt: iso(-1400),
+    lastStatus: "success",
+    nextRunAt: iso(400),
+  },
+  {
+    id: "t9",
+    name: "Import photos",
+    description: "",
+    enabled: true,
+    triggers: [{ type: "drive", event: "connected", label: "" }, { type: "session", event: "wake" }],
+    steps: [
+      step("p1", {
+        type: "forEach",
+        source: { kind: "files", folder: "{{drive}}DCIM", pattern: "*.jpg;*.heic;*.mp4", recursive: true, includeFolders: false },
+        steps: [step("p2", { type: "copyPath", source: "{{item}}", destination: "%USERPROFILE%\\Pictures\\Imported\\{{date}}\\", overwrite: false })],
+        maxItems: 5000,
+      }),
+    ],
+    options: opts,
+    approvedHash: null,
+    approved: false,
+    createdAt: iso(-60),
+    updatedAt: iso(-60),
+    lastRunAt: null,
+    lastStatus: null,
+    nextRunAt: null,
+  },
 ];
 
 const runs: Run[] = [
@@ -185,6 +239,7 @@ let settings: Settings = {
   defaultRetryDelaySecs: 30,
   defaultRunMissed: true,
   emergencyHotkey: "CommandOrControl+Alt+Shift+X",
+    launcherHotkey: "CommandOrControl+Alt+Space",
   paused: false,
   permissions: { apps: true, commands: true, scripts: true, files: true, delete: true, services: false, system: true, network: true, approvedServices: ["Spooler"], powershellBypass: false },
 };
@@ -193,8 +248,21 @@ function preview(count: number) {
   return Array.from({ length: count }, (_, i) => iso(35 + i * 60));
 }
 
-export function installMockBackend() {
-  mockWindows("main");
+const samplePrompt = {
+  id: "demo",
+  runId: 9,
+  taskName: "Shut down at night",
+  title: "Shut down the PC now?",
+  message: "It's 23:00. Unsaved work in open apps may be lost.",
+  choices: ["Shut down", "In 30 minutes", "Not tonight"],
+  input: false,
+  defaultAnswer: "Shut down",
+  timeoutSecs: 120,
+  createdAt: new Date().toISOString(),
+};
+
+export function installMockBackend(label = "main") {
+  mockWindows(label);
   mockIPC((cmd, args) => {
     const a = (args ?? {}) as Record<string, unknown>;
     switch (cmd) {
@@ -234,6 +302,8 @@ export function installMockBackend() {
       case "monitor_status":
         return [
           { taskId: "t4", taskName: "File new PDFs", triggerIndex: 0, kind: "file", description: "When a *.pdf file is created in C:\\Users\\you\\Downloads", active: true, detail: "Watching C:\\Users\\you\\Downloads", lastFiredAt: iso(-90) },
+          { taskId: "t9", taskName: "Import photos", triggerIndex: 0, kind: "drive", description: "When a USB drive or memory card is connected", active: false, detail: "Drives now: C:\\ (Windows), D:\\ (Data)", lastFiredAt: null },
+          { taskId: "t9", taskName: "Import photos", triggerIndex: 1, kind: "session", description: "When the PC wakes from sleep", active: false, detail: "Listening", lastFiredAt: iso(-600) },
         ];
       case "get_settings":
         return settings;
@@ -254,6 +324,12 @@ export function installMockBackend() {
         return null;
       case "plugin:event|listen":
         return 1;
+      case "get_prompt":
+        return a.id === "demo" || a.id === "text" ? (a.id === "text" ? { ...samplePrompt, id: "text", title: "Name for today's backup folder?", message: "", input: true, choices: [], defaultAnswer: "", timeoutSecs: 0 } : samplePrompt) : null;
+      case "pending_prompts":
+        return [samplePrompt];
+      case "answer_prompt":
+        return true;
       default:
         return null;
     }

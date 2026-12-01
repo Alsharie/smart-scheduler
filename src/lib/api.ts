@@ -5,6 +5,7 @@ import type {
   AppInfo,
   EngineStatus,
   MonitorStatus,
+  PromptRequest,
   Run,
   RunFilter,
   RunLog,
@@ -51,6 +52,12 @@ export const api = {
   deleteSecret: (name: string) => invoke<void>("delete_secret", { name }),
   appInfo: () => invoke<AppInfo>("app_info"),
   openDataFolder: () => invoke<void>("open_data_folder"),
+  getPrompt: (id: string) => invoke<PromptRequest | null>("get_prompt", { id }),
+  /** `answer: null` dismisses the question. */
+  answerPrompt: (id: string, answer: string | null) => invoke<boolean>("answer_prompt", { id, answer }),
+  pendingPrompts: () => invoke<PromptRequest[]>("pending_prompts"),
+  hideLauncher: () => invoke<void>("hide_launcher"),
+  openMain: (route?: string) => invoke<void>("open_main", { route: route ?? null }),
 };
 
 export function errorText(e: unknown): string {

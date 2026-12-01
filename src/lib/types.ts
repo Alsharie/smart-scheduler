@@ -34,7 +34,12 @@ export type Trigger =
     }
   | { type: "hotkey"; accelerator: string }
   | { type: "network"; event: NetworkEvent; ssid: string }
-  | { type: "power"; event: PowerEvent; threshold: number };
+  | { type: "power"; event: PowerEvent; threshold: number }
+  | { type: "drive"; event: DriveEvent; label: string }
+  | { type: "session"; event: SessionEvent };
+
+export type DriveEvent = "connected" | "removed";
+export type SessionEvent = "lock" | "unlock" | "sleep" | "wake";
 
 export type NetworkEvent = "wifiConnected" | "wifiDisconnected" | "online" | "offline";
 export type PowerEvent = "pluggedIn" | "unplugged" | "batteryBelow";
@@ -74,7 +79,16 @@ export type Action =
       timeoutSecs: number;
       failOnErrorStatus: boolean;
       saveTo: string;
-    };
+    }
+  | { type: "ask"; title: string; message: string; choices: string[]; input: boolean; defaultAnswer: string; timeoutSecs: number }
+  | { type: "if"; when: Condition; thenSteps: Step[]; elseSteps: Step[] }
+  | { type: "forEach"; source: LoopSource; steps: Step[]; maxItems: number }
+  | { type: "zip"; source: string; destination: string; overwrite: boolean }
+  | { type: "unzip"; archive: string; destination: string; overwrite: boolean };
+
+export type LoopSource =
+  | { kind: "files"; folder: string; pattern: string; recursive: boolean; includeFolders: boolean }
+  | { kind: "lines"; text: string };
 
 /** Prebuilt system actions (crates/scheduler-core/src/model.rs → SystemOp). */
 export type SystemOp =
@@ -228,6 +242,7 @@ export interface Settings {
   defaultRetryDelaySecs: number;
   defaultRunMissed: boolean;
   emergencyHotkey: string;
+  launcherHotkey: string;
   paused: boolean;
   permissions: Permissions;
 }
@@ -272,6 +287,20 @@ export interface MonitorStatus {
   active: boolean;
   detail: string | null;
   lastFiredAt: string | null;
+}
+
+/** A question an "Ask" step is waiting on. */
+export interface PromptRequest {
+  id: string;
+  runId: number;
+  taskName: string;
+  title: string;
+  message: string;
+  choices: string[];
+  input: boolean;
+  defaultAnswer: string;
+  timeoutSecs: number;
+  createdAt: string;
 }
 
 export interface AppInfo {

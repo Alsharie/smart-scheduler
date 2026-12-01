@@ -9,7 +9,8 @@ import { Button, Empty, Panel, Tag } from "../components/ui";
 import { actionMeta } from "../lib/catalog";
 import { useTask, useTaskActions, useTasks } from "../lib/queries";
 import type { Task } from "../lib/types";
-import { executableSignature, useSaveTask } from "./TaskEditor";
+import { countSteps, executableSignature, findStep, namesSignature, replaceStep } from "../lib/steps";
+import { useSaveTask } from "./TaskEditor";
 
 export function WorkflowBuilder() {
   const { id } = useParams();
@@ -29,8 +30,8 @@ export function WorkflowBuilder() {
     } else if (!id) setDraft(null);
   }, [loaded, id]);
 
-  const dirty = !!draft && !!loaded && (executableSignature(draft.steps) !== executableSignature(loaded.steps) || draft.steps.some((s, i) => s.name !== loaded.steps[i]?.name));
-  const selectedStep = draft?.steps.find((s) => s.id === selected) ?? null;
+  const dirty = !!draft && !!loaded && (executableSignature(draft.steps) !== executableSignature(loaded.steps) || namesSignature(draft.steps) !== namesSignature(loaded.steps));
+  const selectedStep = draft ? findStep(draft.steps, selected) : null;
 
   const switchTo = (tid: string) => {
     if (dirty && !window.confirm("Discard unsaved changes to this workflow?")) return;
@@ -76,7 +77,7 @@ export function WorkflowBuilder() {
               )}
             >
               <span className="min-w-0 flex-1 truncate">{t.name}</span>
-              <span className="num text-[11.5px] text-ink-3">{t.steps.length}</span>
+              <span className="num text-[11.5px] text-ink-3">{countSteps(t.steps)}</span>
             </button>
           ))}
         </nav>
@@ -122,9 +123,8 @@ export function WorkflowBuilder() {
                   <StepEditor
                     step={selectedStep}
                     currentTaskId={draft.id}
-                    index={draft.steps.findIndex((s) => s.id === selectedStep.id)}
                     steps={draft.steps}
-                    onChange={(ns) => setDraft({ ...draft, steps: draft.steps.map((s) => (s.id === ns.id ? ns : s)) })}
+                    onChange={(ns) => setDraft({ ...draft, steps: replaceStep(draft.steps, ns) })}
                   />
                 </>
               ) : (

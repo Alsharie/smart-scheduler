@@ -73,6 +73,9 @@ pub struct Exec<'a> {
     pub ctx: RunContext,
     pub options: TaskOptions,
     pub stack: Vec<String>,
+    /// Log prefix of the step list being executed (e.g. "Then › "); blocks build
+    /// their children's prefixes from it.
+    pub list_prefix: String,
 }
 
 impl Exec<'_> {
@@ -121,6 +124,7 @@ impl Exec<'_> {
                 }
 
                 self.set_current_step(Some(name.clone()));
+                self.list_prefix = prefix.to_string();
                 let perms = self.inner.settings().permissions;
                 let kind = step.action.permission();
                 let result = if !perms.allows(kind) {
@@ -174,7 +178,7 @@ impl Exec<'_> {
     }
 
     async fn run_with_retries(&mut self, step: &Step, name: &str, idx: Option<usize>) -> Result<(ActionOutput, i64), (ActionFailure, i64)> {
-        let attempts = self.options.retry_count + 1;
+        let attempts = if step.action.is_retryable() { self.options.retry_count + 1 } else { 1 };
         let mut attempt = 1;
         loop {
             let started = Instant::now();
@@ -335,6 +339,46 @@ impl Exec<'_> {
             Action::HttpRequest { method, url, headers, body, timeout_secs, fail_on_error_status, save_to } => {
                 self.http_request(*method, url, headers, body, *timeout_secs, *fail_on_error_status, save_to).await
             }
+            Action::Ask { title, message, choices, input, default_answer, timeout_secs } => {
+                self.ask(title, message, choices, *input, default_answer, *timeout_secs).await
+            }
+            Action::If { when, then_steps, else_steps } => {
+                let base = self.list_prefix.clone();
+                let prev_ok = self.ctx.prev.as_ref().is_none_or(|p| p.ok);
+                let (pass, why) = crate::conditions::evaluate(when, prev_ok, &self.ctx).await;
+                let (branch, label) = if pass { (then_steps, "Then") } else { (else_steps, "Otherwise") };
+                let head = format!("{why}? {}", if pass { "Yes" } else { "No" });
+                if branch.is_empty() {
+                    return Ok(ActionOutput { message: format!("{head}, nothing to do"), value: Some(String::new()), ..Default::default() });
+                }
+                let outcome = self.run_steps(branch, &format!("{base}{label} › ")).await;
+                self.block_result(outcome, format!("{head}, so the \"{label}\" steps ran"))
+            }
+            Action::ForEach { source, steps, max_items } => self.for_each(source, steps, *max_items).await,
+            Action::Zip { source, destination, overwrite } => self.zip(source, destination, *overwrite).await,
+            Action::Unzip { archive, destination, overwrite } => {
+                let a = self.path(archive)?;
+                if !a.is_file() {
+                    return Err(anyhow!("{} not found", a.display()).into());
+                }
+                let d = self.path(destination)?;
+                if *overwrite && d.exists() {
+                    self.check_target(&d)?;
+                }
+                let (token, a2, d2, ow) = (self.cancel.clone(), a.clone(), d.clone(), *overwrite);
+                match tokio::task::spawn_blocking(move || crate::archive::unzip(&a2, &d2, ow, &token)).await? {
+                    Ok(s) => {
+                        let skipped = if s.skipped > 0 { format!(", skipped {} existing", s.skipped) } else { String::new() };
+                        Ok(ActionOutput {
+                            message: format!("Extracted {} file(s) ({}) to {}{skipped}", s.files, crate::archive::human_bytes(s.bytes), d.display()),
+                            value: Some(d.to_string_lossy().to_string()),
+                            ..Default::default()
+                        })
+                    }
+                    Err(_) if self.cancel.is_cancelled() => Err(ActionFailure::cancelled()),
+                    Err(e) => Err(e.into()),
+                }
+            }
             Action::Wait { seconds } => {
                 if sleep_or_cancel(&self.cancel, Duration::from_secs(*seconds as u64)).await {
                     Ok(ActionOutput::msg(format!("Waited {seconds}s")))
@@ -342,6 +386,181 @@ impl Exec<'_> {
                     Err(ActionFailure::cancelled())
                 }
             }
+        }
+    }
+
+    /// Turn a block's inner outcome into this step's result. The block's output
+    /// is the result of the last step that ran inside it.
+    fn block_result(&self, outcome: StepsOutcome, message: String) -> ActionResult {
+        if outcome.cancelled {
+            return Err(ActionFailure::cancelled());
+        }
+        let last = self.ctx.prev.clone().unwrap_or_default();
+        if let Some(e) = outcome.fatal {
+            return Err(ActionFailure { message: e, value: Some(last.output), status: last.status, exit_code: last.exit_code, ..Default::default() });
+        }
+        let soft = if outcome.soft_failures > 0 { format!(" ({} with errors)", outcome.soft_failures) } else { String::new() };
+        Ok(ActionOutput { message: format!("{message}{soft}"), output: None, value: Some(last.output), status: last.status, exit_code: last.exit_code })
+    }
+
+    async fn for_each(&mut self, source: &LoopSource, steps: &[Step], max_items: u32) -> ActionResult {
+        let base = self.list_prefix.clone();
+        let limit = max_items.max(1) as usize;
+        let items: Vec<String> = match source {
+            LoopSource::Files { folder, pattern, recursive, include_folders } => {
+                let dir = self.path(folder)?;
+                if !dir.is_dir() {
+                    return Err(anyhow!("Folder not found: {}", dir.display()).into());
+                }
+                let pats = pattern
+                    .split([';', ','])
+                    .map(str::trim)
+                    .filter(|p| !p.is_empty())
+                    .map(|p| glob::Pattern::new(p).map_err(|_| anyhow!("Invalid file pattern \"{p}\"")))
+                    .collect::<anyhow::Result<Vec<_>>>()?;
+                let (rec, folders) = (*recursive, *include_folders);
+                tokio::task::spawn_blocking(move || list_files(&dir, &pats, rec, folders, limit + 1)).await??
+            }
+            LoopSource::Lines { text } => self.text(text).lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect(),
+        };
+        if items.len() > limit {
+            return Err(anyhow!("Found more than {limit} items, which is over this step's limit. Raise the limit if that's expected.").into());
+        }
+        if items.is_empty() {
+            return Ok(ActionOutput { message: "No matching items, nothing to do".into(), value: Some(String::new()), ..Default::default() });
+        }
+
+        let saved = (self.ctx.item.take(), self.ctx.item_index);
+        let total = items.len();
+        let mut done = 0;
+        let mut soft = 0;
+        let mut failure: Option<String> = None;
+        let mut cancelled = false;
+        for (i, item) in items.iter().enumerate() {
+            if self.cancel.is_cancelled() {
+                cancelled = true;
+                break;
+            }
+            self.ctx.item = Some(item.clone());
+            self.ctx.item_index = i + 1;
+            let short = item_label(item);
+            let outcome = self.run_steps(steps, &format!("{base}{}/{total} {short} › ", i + 1)).await;
+            if outcome.cancelled {
+                cancelled = true;
+                break;
+            }
+            soft += outcome.soft_failures;
+            if let Some(e) = outcome.fatal {
+                failure = Some(format!("Item {} of {total} ({short}): {e}", i + 1));
+                break;
+            }
+            done += 1;
+        }
+        (self.ctx.item, self.ctx.item_index) = saved;
+        if cancelled {
+            return Err(ActionFailure::cancelled());
+        }
+        let list = items[..done].join("\n");
+        if let Some(message) = failure {
+            return Err(ActionFailure { message, value: Some(list), ..Default::default() });
+        }
+        let soft_text = if soft > 0 { format!(" ({soft} step(s) with errors)") } else { String::new() };
+        Ok(ActionOutput {
+            message: format!("Repeated for {done} item(s){soft_text}"),
+            output: Some(truncate(&list, MAX_OUTPUT)),
+            value: Some(list),
+            ..Default::default()
+        })
+    }
+
+    async fn zip(&self, source: &str, destination: &str, overwrite: bool) -> ActionResult {
+        let sources = self.expand_sources(source)?;
+        if sources.is_empty() {
+            return Ok(ActionOutput::msg("Nothing matched, so no archive was created"));
+        }
+        let mut dest = self.path(destination)?;
+        if dest.is_dir() || destination.trim_end().ends_with(['\\', '/']) {
+            let stem = if sources.len() == 1 {
+                sources[0].file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "archive".into())
+            } else {
+                "archive".into()
+            };
+            dest = dest.join(format!("{stem}.zip"));
+        } else if dest.extension().is_none() {
+            dest.set_extension("zip");
+        }
+        if dest.exists() {
+            if !overwrite {
+                return Err(anyhow!("{} already exists (enable Replace to overwrite it)", dest.display()).into());
+            }
+            self.check_target(&dest)?;
+        }
+        if let Some(parent) = dest.parent() {
+            tokio::fs::create_dir_all(parent).await.with_context(|| format!("creating {}", parent.display()))?;
+        }
+        let (token, d2) = (self.cancel.clone(), dest.clone());
+        match tokio::task::spawn_blocking(move || crate::archive::zip(&sources, &d2, &token)).await? {
+            Ok(s) => Ok(ActionOutput {
+                message: format!(
+                    "Zipped {} file(s), {} → {}, into {}",
+                    s.files,
+                    crate::archive::human_bytes(s.bytes_in),
+                    crate::archive::human_bytes(s.bytes_out),
+                    dest.display()
+                ),
+                value: Some(dest.to_string_lossy().to_string()),
+                ..Default::default()
+            }),
+            Err(_) if self.cancel.is_cancelled() => Err(ActionFailure::cancelled()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn ask(&self, title: &str, message: &str, choices: &[String], input: bool, default_answer: &str, timeout_secs: u32) -> ActionResult {
+        let req = PromptRequest {
+            id: uuid::Uuid::new_v4().to_string(),
+            run_id: self.run_id,
+            task_name: self.ctx.task_name.clone(),
+            title: self.text(title),
+            message: self.text(message),
+            choices: choices.iter().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect(),
+            input,
+            default_answer: default_answer.to_string(),
+            timeout_secs,
+            created_at: chrono::Utc::now(),
+        };
+        let (tx, rx) = tokio::sync::oneshot::channel::<Option<String>>();
+        let id = req.id.clone();
+        self.inner.prompts.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), (req.clone(), tx));
+        if !self.inner.host.show_prompt(&req) {
+            self.inner.prompts.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+            return Err(anyhow!("Couldn't show the question: asking needs the Smart Scheduler desktop app").into());
+        }
+        enum Outcome {
+            Answer(String),
+            Dismissed,
+            TimedOut,
+            Cancelled,
+        }
+        let wait = if timeout_secs == 0 { Duration::from_secs(60 * 60 * 24 * 30) } else { Duration::from_secs(timeout_secs as u64) };
+        let outcome = tokio::select! {
+            r = rx => match r { Ok(Some(a)) => Outcome::Answer(a), _ => Outcome::Dismissed },
+            _ = self.cancel.cancelled() => Outcome::Cancelled,
+            _ = tokio::time::sleep(wait) => Outcome::TimedOut,
+        };
+        self.inner.prompts.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+        self.inner.host.close_prompt(&id);
+        match outcome {
+            Outcome::Answer(a) => Ok(ActionOutput { message: format!("Answered \"{a}\""), value: Some(a), ..Default::default() }),
+            Outcome::Dismissed => Err(anyhow!("The question was closed without an answer").into()),
+            Outcome::Cancelled => Err(ActionFailure::cancelled()),
+            Outcome::TimedOut if !default_answer.is_empty() => Ok(ActionOutput {
+                message: format!("No answer after {timeout_secs}s, so \"{default_answer}\" was used"),
+                value: Some(default_answer.to_string()),
+                ..Default::default()
+            }),
+            Outcome::TimedOut => Err(anyhow!("No answer after {timeout_secs}s").into()),
         }
     }
 
@@ -674,6 +893,45 @@ pub async fn sleep_or_cancel(cancel: &CancellationToken, d: Duration) -> bool {
         _ = tokio::time::sleep(d) => true,
         _ = cancel.cancelled() => false,
     }
+}
+
+/// Files (and optionally folders) in `dir` whose names match any pattern, sorted.
+/// Stops after `cap` items so a huge folder can't stall the run.
+fn list_files(dir: &Path, pats: &[glob::Pattern], recursive: bool, include_folders: bool, cap: usize) -> anyhow::Result<Vec<String>> {
+    let opts = glob::MatchOptions { case_sensitive: !cfg!(windows), ..Default::default() };
+    let matches = |name: &str| pats.is_empty() || pats.iter().any(|p| p.matches_with(name, opts));
+    let mut out = Vec::new();
+    let mut dirs = vec![dir.to_path_buf()];
+    while let Some(d) = dirs.pop() {
+        let mut entries: Vec<_> = std::fs::read_dir(&d).with_context(|| format!("reading {}", d.display()))?.filter_map(Result::ok).collect();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            let Ok(ft) = e.file_type() else { continue };
+            let name = e.file_name().to_string_lossy().to_string();
+            if ft.is_dir() {
+                if include_folders && matches(&name) {
+                    out.push(e.path().to_string_lossy().to_string());
+                }
+                if recursive {
+                    dirs.push(e.path());
+                }
+            } else if ft.is_file() && matches(&name) {
+                out.push(e.path().to_string_lossy().to_string());
+            }
+            if out.len() >= cap {
+                return Ok(out);
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// Short label for a loop item in logs: the file name, or the start of a line.
+fn item_label(item: &str) -> String {
+    let p = Path::new(item);
+    let name = if p.is_absolute() { p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| item.to_string()) } else { item.to_string() };
+    if name.chars().count() > 40 { format!("{}…", name.chars().take(40).collect::<String>()) } else { name }
 }
 
 fn copy_recursive(src: &Path, dst: &Path) -> anyhow::Result<()> {

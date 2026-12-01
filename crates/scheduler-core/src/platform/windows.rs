@@ -398,3 +398,160 @@ pub fn kill_tree(pid: u32) {
         .creation_flags(CREATE_NO_WINDOW)
         .output();
 }
+
+fn wide(s: &str) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    std::ffi::OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+}
+
+/// Mounted drives that have media: (root like `E:\`, volume label).
+/// Network drives are left out; empty card readers have no volume and are skipped.
+pub fn drives() -> Vec<(String, String)> {
+    use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW};
+    use windows_sys::Win32::System::Diagnostics::Debug::{SetThreadErrorMode, SEM_FAILCRITICALERRORS};
+    use windows_sys::Win32::System::WindowsProgramming::{DRIVE_CDROM, DRIVE_FIXED, DRIVE_REMOVABLE};
+
+    let mut out = Vec::new();
+    // SAFETY: plain Win32 calls with valid, NUL-terminated buffers. The error mode
+    // stops Windows from showing "insert a disk" dialogs for empty drives.
+    unsafe {
+        let mut old = 0;
+        SetThreadErrorMode(SEM_FAILCRITICALERRORS, &mut old);
+        let mask = GetLogicalDrives();
+        for i in 0..26u32 {
+            if mask & (1 << i) == 0 {
+                continue;
+            }
+            let root = format!("{}:\\", (b'A' + i as u8) as char);
+            let w = wide(&root);
+            if !matches!(GetDriveTypeW(w.as_ptr()), DRIVE_REMOVABLE | DRIVE_FIXED | DRIVE_CDROM) {
+                continue;
+            }
+            let mut label = [0u16; 261];
+            let ok = GetVolumeInformationW(
+                w.as_ptr(),
+                label.as_mut_ptr(),
+                label.len() as u32,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                0,
+            );
+            if ok == 0 {
+                continue;
+            }
+            let len = label.iter().position(|c| *c == 0).unwrap_or(0);
+            out.push((root, String::from_utf16_lossy(&label[..len])));
+        }
+        SetThreadErrorMode(old, std::ptr::null_mut());
+    }
+    out
+}
+
+mod session {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::System::Power::RegisterSuspendResumeNotification;
+    use windows_sys::Win32::System::RemoteDesktop::{WTSRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION};
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+    use crate::model::SessionEvent;
+
+    static CALLBACK: OnceLock<fn(SessionEvent)> = OnceLock::new();
+    static LAST: Mutex<Option<(SessionEvent, Instant)>> = Mutex::new(None);
+
+    /// Start the listener thread once per process. Returns whether it is running.
+    pub fn start(cb: fn(SessionEvent)) -> bool {
+        static STARTED: OnceLock<bool> = OnceLock::new();
+        *STARTED.get_or_init(|| {
+            let _ = CALLBACK.set(cb);
+            let (tx, rx) = std::sync::mpsc::channel();
+            let spawned = std::thread::Builder::new()
+                .name("session-events".into())
+                // SAFETY: the thread owns its hidden window and message loop.
+                .spawn(move || unsafe { run(tx) })
+                .is_ok();
+            spawned && rx.recv_timeout(Duration::from_secs(5)).unwrap_or(false)
+        })
+    }
+
+    /// A hidden top-level window: power broadcasts only reach top-level windows,
+    /// and session (lock/unlock) notifications need a window to be delivered to.
+    unsafe fn run(ready: std::sync::mpsc::Sender<bool>) {
+        let class = super::wide("SmartSchedulerSessionEvents");
+        let hinst = GetModuleHandleW(std::ptr::null());
+        let wc = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: hinst, lpszClassName: class.as_ptr(), ..std::mem::zeroed() };
+        RegisterClassW(&wc);
+        let hwnd = CreateWindowExW(
+            0,
+            class.as_ptr(),
+            class.as_ptr(),
+            WS_OVERLAPPED,
+            0,
+            0,
+            0,
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            hinst,
+            std::ptr::null(),
+        );
+        if hwnd.is_null() {
+            let _ = ready.send(false);
+            return;
+        }
+        let session_ok = WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) != 0;
+        // Also delivers suspend/resume on Modern Standby PCs.
+        RegisterSuspendResumeNotification(hwnd, DEVICE_NOTIFY_WINDOW_HANDLE);
+        if !session_ok {
+            log::warn!("could not register for lock/unlock notifications");
+        }
+        let _ = ready.send(true);
+        let mut msg: MSG = std::mem::zeroed();
+        while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+
+    unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        let ev = match msg {
+            WM_WTSSESSION_CHANGE => match wparam as u32 {
+                WTS_SESSION_LOCK => Some(SessionEvent::Lock),
+                WTS_SESSION_UNLOCK => Some(SessionEvent::Unlock),
+                _ => None,
+            },
+            WM_POWERBROADCAST => match wparam as u32 {
+                PBT_APMSUSPEND => Some(SessionEvent::Sleep),
+                PBT_APMRESUMEAUTOMATIC => Some(SessionEvent::Wake),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(ev) = ev {
+            // Both registrations can deliver the same transition; report it once.
+            let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+            let duplicate = last.is_some_and(|(e, t)| e == ev && t.elapsed() < Duration::from_secs(5));
+            if !duplicate {
+                *last = Some((ev, Instant::now()));
+                drop(last);
+                if let Some(cb) = CALLBACK.get() {
+                    cb(ev);
+                }
+            }
+            if msg == WM_POWERBROADCAST {
+                return 1;
+            }
+        }
+        DefWindowProcW(hwnd, msg, wparam, lparam)
+    }
+}
+
+/// Listen for lock/unlock/sleep/wake. `cb` runs on the listener thread.
+pub fn start_session_listener(cb: fn(crate::model::SessionEvent)) -> bool {
+    session::start(cb)
+}

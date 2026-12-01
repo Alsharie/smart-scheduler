@@ -39,4 +39,5 @@ export function PathInput({
   );
 }
 
-export const VARIABLES_HINT = "You can use {{date}}, {{time}}, {{task}}, {{file}}, {{fileName}}, {{process}}, results of earlier steps like {{step1.output}}, and %ENV% variables.";
+export const VARIABLES_HINT =
+  "You can use {{date}}, {{time}}, {{task}}, {{file}}, {{fileName}}, {{process}}, {{drive}}, {{item}} inside a For each, results of earlier steps like {{step1.output}}, and %ENV% variables.";

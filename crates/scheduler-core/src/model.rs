@@ -133,6 +133,34 @@ pub enum NetworkEvent {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub enum DriveEvent {
+    Connected,
+    Removed,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum SessionEvent {
+    Lock,
+    Unlock,
+    Sleep,
+    Wake,
+}
+
+impl SessionEvent {
+    /// Run source / `{{trigger}}` value.
+    pub fn source(&self) -> &'static str {
+        match self {
+            SessionEvent::Lock => "screen locked",
+            SessionEvent::Unlock => "screen unlocked",
+            SessionEvent::Sleep => "going to sleep",
+            SessionEvent::Wake => "woke from sleep",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub enum PowerEvent {
     PluggedIn,
     Unplugged,
@@ -212,6 +240,15 @@ pub enum Trigger {
         #[serde(default = "default_battery_threshold")]
         threshold: u8,
     },
+    /// A USB stick, external disk or memory card is connected or removed.
+    Drive {
+        event: DriveEvent,
+        /// Volume label to match; empty = any drive.
+        #[serde(default)]
+        label: String,
+    },
+    /// The screen is locked/unlocked, or the PC goes to sleep / wakes up.
+    Session { event: SessionEvent },
 }
 
 fn default_battery_threshold() -> u8 {
@@ -250,6 +287,8 @@ impl Trigger {
                 | Trigger::Hotkey { .. }
                 | Trigger::Network { .. }
                 | Trigger::Power { .. }
+                | Trigger::Drive { .. }
+                | Trigger::Session { .. }
         )
     }
 }
@@ -402,6 +441,76 @@ pub enum Action {
         #[serde(default)]
         save_to: String,
     },
+    /// Ask the user a question in a small window; the answer is the step's output.
+    Ask {
+        title: String,
+        #[serde(default)]
+        message: String,
+        /// Buttons to choose from (when `input` is off).
+        #[serde(default)]
+        choices: Vec<String>,
+        /// Ask for typed text instead of a button choice.
+        #[serde(default)]
+        input: bool,
+        /// Used when nobody answers within `timeout_secs`.
+        #[serde(default)]
+        default_answer: String,
+        /// 0 = wait until answered.
+        #[serde(default)]
+        timeout_secs: u32,
+    },
+    /// Run one list of steps or another depending on a condition.
+    If {
+        when: Condition,
+        #[serde(default)]
+        then_steps: Vec<Step>,
+        #[serde(default)]
+        else_steps: Vec<Step>,
+    },
+    /// Repeat steps for every file in a folder or every line of a text.
+    ForEach {
+        source: LoopSource,
+        #[serde(default)]
+        steps: Vec<Step>,
+        /// Refuse to start when there are more items than this (runaway protection).
+        #[serde(default = "default_max_items")]
+        max_items: u32,
+    },
+    /// Compress files or folders into a .zip archive.
+    Zip {
+        source: String,
+        destination: String,
+        #[serde(default)]
+        overwrite: bool,
+    },
+    /// Extract a .zip archive into a folder.
+    Unzip {
+        archive: String,
+        destination: String,
+        #[serde(default)]
+        overwrite: bool,
+    },
+}
+
+fn default_max_items() -> u32 {
+    1000
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum LoopSource {
+    /// Files in a folder, optionally filtered by patterns like `*.pdf;*.jpg`.
+    Files {
+        folder: String,
+        #[serde(default)]
+        pattern: String,
+        #[serde(default)]
+        recursive: bool,
+        #[serde(default)]
+        include_folders: bool,
+    },
+    /// Each non-empty line of a text (e.g. `{{step1.output}}`).
+    Lines { text: String },
 }
 
 fn default_http_timeout() -> u32 {
@@ -574,6 +683,9 @@ impl Action {
             Action::Service { .. } => PermissionKind::Services,
             Action::System { op } => op.permission(),
             Action::HttpRequest { .. } => PermissionKind::Network,
+            Action::Zip { .. } | Action::Unzip { .. } => PermissionKind::Files,
+            // Blocks check each inner step's permission when it runs.
+            Action::If { .. } | Action::ForEach { .. } | Action::Ask { .. } => PermissionKind::None,
             Action::OpenUrl { .. }
             | Action::Notify { .. }
             | Action::PlaySound { .. }
@@ -611,6 +723,28 @@ impl Action {
             Action::Wait { seconds } => format!("Wait {seconds}s"),
             Action::System { op } => op.describe(),
             Action::HttpRequest { method, url, .. } => format!("{} {url}", method.as_str()),
+            Action::Ask { title, .. } => format!("Ask \"{title}\""),
+            Action::If { .. } => "If / otherwise".into(),
+            Action::ForEach { source: LoopSource::Files { folder, pattern, .. }, .. } => {
+                if pattern.trim().is_empty() { format!("For each file in {folder}") } else { format!("For each {pattern} in {folder}") }
+            }
+            Action::ForEach { source: LoopSource::Lines { .. }, .. } => "For each line".into(),
+            Action::Zip { source, destination, .. } => format!("Zip {source} → {destination}"),
+            Action::Unzip { archive, destination, .. } => format!("Unzip {archive} → {destination}"),
+        }
+    }
+
+    /// Blocks and questions run once; retrying them would repeat whole step lists.
+    pub fn is_retryable(&self) -> bool {
+        !matches!(self, Action::If { .. } | Action::ForEach { .. } | Action::Ask { .. })
+    }
+
+    /// Nested step lists of a block action.
+    pub fn children(&self) -> Vec<&Vec<Step>> {
+        match self {
+            Action::If { then_steps, else_steps, .. } => vec![then_steps, else_steps],
+            Action::ForEach { steps, .. } => vec![steps],
+            _ => vec![],
         }
     }
 }
@@ -854,6 +988,8 @@ pub struct Settings {
     pub default_run_missed: bool,
     /// Global emergency-stop hotkey (Tauri accelerator syntax). Empty = disabled.
     pub emergency_hotkey: String,
+    /// Opens the quick launcher from anywhere. Empty = disabled.
+    pub launcher_hotkey: String,
     /// All automations paused (persisted across restarts).
     pub paused: bool,
     pub permissions: Permissions,
@@ -873,6 +1009,7 @@ impl Default for Settings {
             default_retry_delay_secs: 30,
             default_run_missed: true,
             emergency_hotkey: "CommandOrControl+Alt+Shift+X".into(),
+            launcher_hotkey: "CommandOrControl+Alt+Space".into(),
             paused: false,
             permissions: Permissions::default(),
         }
@@ -926,6 +1063,22 @@ pub struct MonitorStatus {
     pub active: bool,
     pub detail: Option<String>,
     pub last_fired_at: Option<DateTime<Utc>>,
+}
+
+/// A question an "Ask" step is waiting on.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptRequest {
+    pub id: String,
+    pub run_id: i64,
+    pub task_name: String,
+    pub title: String,
+    pub message: String,
+    pub choices: Vec<String>,
+    pub input: bool,
+    pub default_answer: String,
+    pub timeout_secs: u32,
+    pub created_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Serialize)]

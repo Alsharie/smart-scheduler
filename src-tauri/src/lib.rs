@@ -10,8 +10,9 @@ mod tray;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use scheduler_core::model::PromptRequest;
 use scheduler_core::{Change, Engine, Host, StartOptions};
-use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt as _};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_notification::NotificationExt;
@@ -48,6 +49,90 @@ impl Host for TauriHost {
             tray::refresh(&self.app);
         }
     }
+
+    /// Each question gets its own small always-on-top window (see src/windows/Prompt.tsx).
+    fn show_prompt(&self, p: &PromptRequest) -> bool {
+        let lines = (p.message.chars().count() / 52 + p.message.lines().count()) as f64;
+        let height = if p.input { 290.0 } else { 230.0 } + (lines * 20.0).min(220.0);
+        let built = WebviewWindowBuilder::new(&self.app, prompt_label(&p.id), WebviewUrl::App("index.html".into()))
+            .title(format!("{} asks", p.task_name))
+            .inner_size(460.0, height)
+            .resizable(false)
+            .minimizable(false)
+            .maximizable(false)
+            .always_on_top(true)
+            .center()
+            .focused(true)
+            .build();
+        match built {
+            Ok(w) => {
+                let _ = w.set_focus();
+                true
+            }
+            Err(e) => {
+                log::warn!("could not open the question window: {e}");
+                false
+            }
+        }
+    }
+
+    fn close_prompt(&self, id: &str) {
+        if let Some(w) = self.app.get_webview_window(&prompt_label(id)) {
+            let _ = w.destroy();
+        }
+    }
+}
+
+const PROMPT_PREFIX: &str = "prompt-";
+
+fn prompt_label(id: &str) -> String {
+    format!("{PROMPT_PREFIX}{id}")
+}
+
+/// Show the quick launcher, creating its window on first use; hide it if it is
+/// already in front.
+pub fn toggle_launcher(app: &AppHandle) {
+    let app = app.clone();
+    // Window creation waits on the event loop, so never do it on the event loop itself.
+    std::thread::spawn(move || {
+        let w = match app.get_webview_window("launcher") {
+            Some(w) => {
+                if w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false) {
+                    let _ = w.hide();
+                    return;
+                }
+                w
+            }
+            None => {
+                match WebviewWindowBuilder::new(&app, "launcher", WebviewUrl::App("index.html".into()))
+                    .title("Smart Scheduler launcher")
+                    .inner_size(640.0, 440.0)
+                    .resizable(false)
+                    .decorations(false)
+                    .always_on_top(true)
+                    .skip_taskbar(true)
+                    .visible(false)
+                    .build()
+                {
+                    Ok(w) => w,
+                    Err(e) => {
+                        log::warn!("could not open the launcher: {e}");
+                        return;
+                    }
+                }
+            }
+        };
+        // Centered horizontally, in the upper third of the current screen.
+        if let (Ok(Some(m)), Ok(size)) = (w.current_monitor().or_else(|_| w.primary_monitor()), w.outer_size()) {
+            let (mp, ms) = (m.position(), m.size());
+            let x = mp.x + (ms.width as i32 - size.width as i32) / 2;
+            let y = mp.y + (ms.height as i32 / 5);
+            let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
+        }
+        let _ = w.show();
+        let _ = w.set_focus();
+        let _ = w.emit("launcher-shown", ());
+    });
 }
 
 pub fn show_main_window(app: &AppHandle) {
@@ -58,17 +143,26 @@ pub fn show_main_window(app: &AppHandle) {
     }
 }
 
-/// Register (or clear) the global emergency-stop hotkey.
-/// Register the emergency-stop shortcut plus every task's hotkey trigger.
-/// `emergency` overrides the saved setting (used to try a new shortcut).
-/// Re-registers only when the set of shortcuts changed. Returns an error only
-/// when the emergency shortcut itself can't be registered.
-pub fn sync_shortcuts(app: &AppHandle, emergency: Option<&str>) -> Result<(), String> {
+/// Register the emergency-stop and launcher shortcuts plus every task's hotkey
+/// trigger, using the saved settings.
+pub fn sync_shortcuts(app: &AppHandle, _unused: Option<&str>) -> Result<(), String> {
+    sync_shortcuts_with(app, None, None)
+}
+
+/// Like [`sync_shortcuts`], but `emergency` / `launcher` override the saved
+/// settings (used to try new shortcuts before saving them). Re-registers only
+/// when the set of shortcuts changed. Returns an error when the emergency or
+/// launcher shortcut can't be registered.
+pub fn sync_shortcuts_with(app: &AppHandle, emergency: Option<&str>, launcher: Option<&str>) -> Result<(), String> {
     let Some(state) = app.try_state::<AppState>() else { return Ok(()) };
-    let emergency = emergency.map(str::to_string).unwrap_or_else(|| state.engine.settings().emergency_hotkey);
-    let emergency = emergency.trim().to_string();
+    let settings = state.engine.settings();
+    let emergency = emergency.map(str::to_string).unwrap_or(settings.emergency_hotkey).trim().to_string();
+    let launcher = launcher.map(str::to_string).unwrap_or(settings.launcher_hotkey).trim().to_string();
+    if !emergency.is_empty() && emergency.eq_ignore_ascii_case(&launcher) {
+        return Err("The launcher and Emergency stop need different shortcuts".into());
+    }
     let bindings = state.engine.hotkey_bindings();
-    let signature = format!("{emergency}|{bindings:?}");
+    let signature = format!("{emergency}|{launcher}|{bindings:?}");
     {
         let mut last = state.shortcut_signature.lock().unwrap_or_else(|e| e.into_inner());
         if *last == signature {
@@ -93,6 +187,18 @@ pub fn sync_shortcuts(app: &AppHandle, emergency: Option<&str>) -> Result<(), St
             state.shortcut_signature.lock().unwrap_or_else(|e| e.into_inner()).clear();
         }
     }
+    if !launcher.is_empty() {
+        if let Err(e) = gs.on_shortcut(launcher.as_str(), |app, _shortcut, event| {
+            if event.state() == ShortcutState::Pressed {
+                toggle_launcher(app);
+            }
+        }) {
+            if result.is_ok() {
+                result = Err(format!("Could not register the launcher shortcut \"{launcher}\": {e}. Another app may be using it."));
+            }
+            state.shortcut_signature.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
+    }
 
     // Several tasks may share one shortcut: register it once, fire them all.
     let mut groups: std::collections::BTreeMap<String, (String, Vec<(String, usize)>)> = Default::default();
@@ -100,9 +206,10 @@ pub fn sync_shortcuts(app: &AppHandle, emergency: Option<&str>) -> Result<(), St
         groups.entry(acc.to_lowercase()).or_insert_with(|| (acc.clone(), Vec::new())).1.push((task_id, idx));
     }
     for (key, (acc, targets)) in groups {
-        if key == emergency.to_lowercase() {
+        if key == emergency.to_lowercase() || key == launcher.to_lowercase() {
+            let which = if key == emergency.to_lowercase() { "Emergency stop" } else { "the quick launcher" };
             for (t, i) in &targets {
-                state.engine.set_hotkey_status(t, *i, false, "Same shortcut as Emergency stop; choose another".into());
+                state.engine.set_hotkey_status(t, *i, false, format!("Same shortcut as {which}; choose another"));
             }
             continue;
         }
@@ -179,6 +286,29 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            let label = window.label();
+            if label == "launcher" {
+                match event {
+                    WindowEvent::Focused(false) => {
+                        let _ = window.hide();
+                    }
+                    WindowEvent::CloseRequested { api, .. } => {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                    _ => {}
+                }
+                return;
+            }
+            if let Some(id) = label.strip_prefix(PROMPT_PREFIX) {
+                // Closing a question window without answering dismisses the question.
+                if let WindowEvent::CloseRequested { .. } = event {
+                    if let Some(state) = window.app_handle().try_state::<AppState>() {
+                        state.engine.answer_prompt(id, None);
+                    }
+                }
+                return;
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let app = window.app_handle();
                 let state = app.state::<AppState>();
@@ -234,6 +364,11 @@ pub fn run() {
             commands::delete_secret,
             commands::app_info,
             commands::open_data_folder,
+            commands::get_prompt,
+            commands::answer_prompt,
+            commands::pending_prompts,
+            commands::hide_launcher,
+            commands::open_main,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Smart Scheduler");

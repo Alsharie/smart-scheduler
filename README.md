@@ -30,6 +30,13 @@ Event triggers:
   internet lost or restored. Uses the Windows Network List Manager, so no test traffic
   is sent.
 - **Power.** Charger plugged in or unplugged, or the battery dropping below a level.
+- **Drives.** A USB stick, external disk or memory card is connected or removed
+  (optionally only a drive with a given label). Steps get `{{drive}}` (e.g. `E:\`) and
+  `{{driveLabel}}`.
+- **Lock, unlock, sleep, wake.** Delivered by Windows to a hidden window
+  (`WTSRegisterSessionNotification`, `WM_POWERBROADCAST`). `{{trigger}}` is
+  `screen locked`, `screen unlocked`, `going to sleep` or `woke from sleep`. Windows
+  allows only a moment before sleeping, so "goes to sleep" suits quick steps.
 - **Programs.** An app starts or exits.
 - **Folders.** A file appears, changes or is deleted.
 - **System conditions.** CPU, memory, free disk space or idle time.
@@ -61,6 +68,37 @@ environment variables referenced in the shell's own syntax (`$env:SS_VAR_1`,
 `!SS_VAR_1!` with delayed expansion, `${SS_VAR_1}`). The shell treats them as data,
 never as code. Scripts receive `SS_FILE`, `SS_PREV_OUTPUT`, `SS_STEP<N>_OUTPUT` and
 similar environment variables.
+
+## Questions, branches and loops
+
+- **Ask me** opens a small always-on-top window with buttons (1-5) or a text box. The
+  answer becomes the step's result (`{{stepN.output}}`). With a timeout, a default
+  answer is used when nobody responds; without one, the run stops. Closing the window
+  stops the run, and Stop / Emergency stop close the question.
+- **If / otherwise** runs one of two nested step lists depending on a condition (any
+  condition the "Only run this step if" option supports). Its result is the result of
+  the last step that ran inside it. In the editor, one click branches on an earlier
+  question's answer.
+- **For each** repeats nested steps for every file in a folder (patterns like
+  `*.jpg;*.png`, optional subfolders) or every line of a text such as
+  `{{prev.output}}`. Inside it use `{{item}}`, `{{itemName}}`, `{{itemStem}}` and
+  `{{itemIndex}}`. Files are listed before the first repeat, so moving them is safe.
+  A safety limit (default 1000 items) stops runaway loops before they start; a failing
+  inner step stops the loop and names the item.
+- Blocks can be nested up to 4 levels. Approval covers every nested step, and editing
+  one asks for approval again.
+- **Zip files / Unzip an archive.** Zips are written to a temporary file and renamed
+  when complete, so a cancelled run never leaves half an archive. Unzip skips existing
+  files unless Replace is on, and refuses entries that would escape the destination
+  folder ("zip slip").
+
+## Quick launcher
+
+Press **Ctrl+Alt+Space** (change it in Settings → Safety) anywhere to open a search box.
+Type part of a task or action name and press Enter: tasks run (unapproved ones open the
+editor), prebuilt actions run as quick actions, and app commands open pages, pause or
+stop everything. Disruptive actions (shut down, sign out, Emergency stop…) need a second
+Enter. `volume 40` sets the volume to 40%. The launcher hides when it loses focus.
 
 ## Prebuilt actions
 
@@ -152,7 +190,8 @@ can never run the same schedule.
   *service* can't open apps or show notifications on your desktop (session 0 isolation), so
   "at system startup" means "when Smart Scheduler starts within 10 minutes of boot", i.e.
   at your sign-in.
-- Network triggers check every ~6 seconds, power and process triggers every 2 seconds.
+- Network triggers check every ~6 seconds, power, drive and process triggers every 2 seconds.
+- Phones connected over MTP don't get a drive letter, so they don't fire drive triggers.
 - Shortcuts that Windows reserves (e.g. `Win+L`) or another app already owns can't be
   registered. The Event triggers page says so.
 - Process triggers poll every 2 seconds, so very short-lived processes can be missed.
@@ -177,6 +216,8 @@ covers opening and closing apps, shells, scripts and process control. What remai
 | Prebuilt actions (`system_actions.rs`) | `pmset`, `osascript`, `defaults` | `loginctl`, `systemctl suspend`, `pactl`, `nmcli`, `gsettings` |
 | Idle time | `IOHIDSystem` / `ioreg` | XScreenSaver / logind `IdleHint` |
 | Wi-Fi / internet / power | `networksetup`, `SCNetworkReachability`, `pmset -g batt` | `nmcli`, NetworkManager, UPower |
+| Drives | `/Volumes` (implemented) | `/media/$USER`, `/run/media/$USER` (implemented) |
+| Lock / sleep / wake | `NSWorkspace` notifications | logind `PrepareForSleep`, `Lock`/`Unlock` signals |
 | Protected paths | already listed in `safety.rs` | already listed |
 | Autostart | LaunchAgent (configured in `lib.rs`) | XDG autostart (plugin handles it) |
 | Bundle targets | add `dmg`/`app` to `tauri.conf.json` | add `deb`/`appimage` |

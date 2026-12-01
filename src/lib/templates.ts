@@ -1,4 +1,21 @@
-import { AlarmClock, Archive, BatteryLow, Coffee, FileInput, Globe, Keyboard, type LucideIcon, MoonStar, PowerOff, Sparkles, Trash } from "lucide-react";
+import {
+  AlarmClock,
+  Archive,
+  BatteryLow,
+  Camera,
+  Coffee,
+  FileArchive,
+  FileInput,
+  Globe,
+  Keyboard,
+  LockKeyhole,
+  type LucideIcon,
+  MessageCircleQuestionMark,
+  MoonStar,
+  PowerOff,
+  Sparkles,
+  Trash,
+} from "lucide-react";
 import { blankTask, newStep } from "./catalog";
 import { localNow } from "./format";
 import type { Action, Task } from "./types";
@@ -174,6 +191,108 @@ export const TEMPLATES: Template[] = [
         step({ type: "notify", title: "Shutting down in 5 minutes", message: "Save your work. Cancel from Smart Scheduler or with Emergency stop." }),
         step({ type: "system", op: { kind: "speak", text: "The computer will shut down in five minutes." } }),
         step({ type: "system", op: { kind: "shutdown", delaySecs: 300, force: false } }),
+      ],
+    }),
+  },
+  {
+    id: "ask-shutdown",
+    title: "Ask before shutting down",
+    summary: "Every night at 23:00, ask: shut down now, in 30 minutes, or not tonight. No answer in 2 minutes means shut down.",
+    icon: MessageCircleQuestionMark,
+    build: () => ({
+      ...blankTask(),
+      name: "Ask before shutting down",
+      triggers: [{ type: "daily", time: "23:00:00" }],
+      options: { ...blankTask().options, runMissed: false },
+      steps: [
+        step({
+          type: "ask",
+          title: "Shut down the PC now?",
+          message: "Save your work first. If you don't answer in 2 minutes, the PC shuts down.",
+          choices: ["Shut down", "In 30 minutes", "Not tonight"],
+          input: false,
+          defaultAnswer: "Shut down",
+          timeoutSecs: 120,
+        }),
+        step({
+          type: "if",
+          when: { type: "compare", left: "{{step1.output}}", op: "equals", right: "Shut down", negate: false },
+          thenSteps: [step({ type: "system", op: { kind: "shutdown", delaySecs: 60, force: false } })],
+          elseSteps: [],
+        }),
+        step({
+          type: "if",
+          when: { type: "compare", left: "{{step1.output}}", op: "equals", right: "In 30 minutes", negate: false },
+          thenSteps: [step({ type: "wait", seconds: 1800 }), step({ type: "system", op: { kind: "shutdown", delaySecs: 60, force: false } })],
+          elseSteps: [],
+        }),
+      ],
+    }),
+  },
+  {
+    id: "camera",
+    title: "Import photos from a memory card",
+    summary: "When a camera card or phone is plugged in, copy its photos and videos into Pictures\\Imported, one folder per day.",
+    icon: Camera,
+    build: () => ({
+      ...blankTask(),
+      name: "Import photos",
+      triggers: [{ type: "drive", event: "connected", label: "" }],
+      steps: [
+        {
+          ...step(
+            {
+              type: "forEach",
+              source: { kind: "files", folder: "{{drive}}DCIM", pattern: "*.jpg;*.jpeg;*.png;*.heic;*.mp4;*.mov", recursive: true, includeFolders: false },
+              steps: [step({ type: "copyPath", source: "{{item}}", destination: `${home}\\Pictures\\Imported\\{{date}}\\`, overwrite: false })],
+              maxItems: 5000,
+            },
+            "Copy each photo",
+          ),
+          condition: { type: "pathExists", path: "{{drive}}DCIM", negate: false },
+        },
+        {
+          ...step({ type: "notify", title: "Photos imported", message: "From {{driveLabel}} into Pictures\\Imported\\{{date}}" }),
+          condition: { type: "pathExists", path: "{{drive}}DCIM", negate: false },
+        },
+      ],
+    }),
+  },
+  {
+    id: "zip",
+    title: "Zip a folder every week",
+    summary: "Fridays at 17:00, zip Documents into a dated archive and delete archives older than 8 weeks.",
+    icon: FileArchive,
+    build: () => ({
+      ...blankTask(),
+      name: "Weekly archive",
+      triggers: [{ type: "weekly", days: [5], time: "17:00:00" }],
+      steps: [
+        step({ type: "zip", source: `${home}\\Documents`, destination: `${home}\\Backups\\Documents-{{date}}.zip`, overwrite: false }),
+        step({ type: "deletePath", path: `${home}\\Backups\\Documents-*.zip`, recursive: false, permanent: false, olderThanDays: 56 }),
+        step({ type: "notify", title: "Weekly archive saved", message: "{{step1.output}}" }),
+      ],
+    }),
+  },
+  {
+    id: "lock-mute",
+    title: "Mute when I lock the PC",
+    summary: "Locking the screen mutes the sound; unlocking turns it back on.",
+    icon: LockKeyhole,
+    build: () => ({
+      ...blankTask(),
+      name: "Mute while locked",
+      triggers: [
+        { type: "session", event: "lock" },
+        { type: "session", event: "unlock" },
+      ],
+      steps: [
+        step({
+          type: "if",
+          when: { type: "compare", left: "{{trigger}}", op: "equals", right: "screen locked", negate: false },
+          thenSteps: [step({ type: "system", op: { kind: "mute" } })],
+          elseSteps: [step({ type: "system", op: { kind: "unmute" } })],
+        }),
       ],
     }),
   },

@@ -1,5 +1,6 @@
+import { listen } from "@tauri-apps/api/event";
 import { useEffect } from "react";
-import { HashRouter, Route, Routes } from "react-router-dom";
+import { HashRouter, Route, Routes, useNavigate } from "react-router-dom";
 import { Toaster } from "sonner";
 import { Sidebar } from "./components/Sidebar";
 import { useEngineEvents, useSettings } from "./lib/queries";
@@ -12,7 +13,7 @@ import { Tasks } from "./pages/Tasks";
 import { Triggers } from "./pages/Triggers";
 import { WorkflowBuilder } from "./pages/WorkflowBuilder";
 
-function useTheme() {
+export function useTheme() {
   const { data } = useSettings();
   const pref = data?.theme ?? "system";
   useEffect(() => {
@@ -27,11 +28,24 @@ function useTheme() {
   }, [pref]);
 }
 
+/** The launcher asks the main window to open a page ("navigate" event). */
+function NavigateListener() {
+  const navigate = useNavigate();
+  useEffect(() => {
+    const un = listen<string>("navigate", (e) => navigate(e.payload));
+    return () => {
+      un.then((f) => f());
+    };
+  }, [navigate]);
+  return null;
+}
+
 export default function App() {
   useEngineEvents();
   useTheme();
   return (
     <HashRouter>
+      <NavigateListener />
       <div className="flex h-full">
         <Sidebar />
         <main className="min-w-0 flex-1 overflow-y-auto bg-surface">
