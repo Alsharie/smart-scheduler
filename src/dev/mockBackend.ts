@@ -1,0 +1,242 @@
+/**
+ * Browser-only preview backend (`npm run dev` opened in a normal browser).
+ * Never loaded inside the desktop app: main.tsx only imports this when the
+ * Tauri runtime is absent. Uses Tauri's official IPC mock with sample data so
+ * the UI can be reviewed without touching real scheduler data.
+ */
+import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import type { Run, RunLog, Settings, Task } from "../lib/types";
+
+const now = Date.now();
+const iso = (offsetMin: number) => new Date(now + offsetMin * 60_000).toISOString();
+const todayAt = (h: number, m = 0) => {
+  const d = new Date();
+  d.setHours(h, m, 0, 0);
+  return d.toISOString();
+};
+const step = (id: string, action: Task["steps"][number]["action"], extra: Partial<Task["steps"][number]> = {}) => ({
+  id,
+  enabled: true,
+  name: "",
+  action,
+  condition: null,
+  continueOnError: false,
+  ...extra,
+});
+const opts = { retryCount: 0, retryDelaySecs: 30, runMissed: true, allowOverlap: false, timeoutSecs: 0 };
+
+const tasks: Task[] = [
+  {
+    id: "t1",
+    name: "Start my workday",
+    description: "Opens what I need every morning",
+    enabled: true,
+    triggers: [{ type: "weekly", days: [1, 2, 3, 4, 5], time: "08:00:00" }],
+    steps: [
+      step("s1", { type: "openUrl", url: "https://outlook.office.com/mail/" }),
+      step("s2", { type: "wait", seconds: 5 }),
+      step("s3", { type: "openApp", path: "C:\\Program Files\\Notion\\Notion.exe", args: "", workingDir: "" }, { name: "Launch Notion" }),
+      step("s4", { type: "notify", title: "Your workday has started", message: "Have a good one." }),
+    ],
+    options: opts,
+    approvedHash: "x",
+    approved: true,
+    createdAt: iso(-9000),
+    updatedAt: iso(-900),
+    lastRunAt: todayAt(8),
+    lastStatus: "success",
+    nextRunAt: iso(60 * 20),
+  },
+  {
+    id: "t2",
+    name: "Nightly backup",
+    description: "Projects folder to D:\\Backups",
+    enabled: true,
+    triggers: [{ type: "daily", time: "23:00:00" }],
+    steps: [step("b1", { type: "copyPath", source: "%USERPROFILE%\\Documents\\Projects", destination: "D:\\Backups\\Projects-{{date}}", overwrite: false })],
+    options: { ...opts, retryCount: 2 },
+    approvedHash: "x",
+    approved: true,
+    createdAt: iso(-9000),
+    updatedAt: iso(-900),
+    lastRunAt: iso(-60 * 14),
+    lastStatus: "failed",
+    nextRunAt: todayAt(23),
+  },
+  {
+    id: "t3",
+    name: "Break reminder",
+    description: "",
+    enabled: true,
+    triggers: [{ type: "interval", every: 1, unit: "hours", startAt: "2026-01-01T09:00:00" }],
+    steps: [
+      step("r1", { type: "playSound", path: "" }, { condition: { type: "timeBetween", start: "09:00:00", end: "18:00:00", negate: false } }),
+      step("r2", { type: "notify", title: "Time for a break", message: "Stand up and stretch." }),
+    ],
+    options: opts,
+    approvedHash: "x",
+    approved: true,
+    createdAt: iso(-9000),
+    updatedAt: iso(-900),
+    lastRunAt: iso(-25),
+    lastStatus: "success",
+    nextRunAt: iso(35),
+  },
+  {
+    id: "t4",
+    name: "File new PDFs",
+    description: "Downloads → Documents\\PDFs",
+    enabled: true,
+    triggers: [{ type: "fileChanged", path: "%USERPROFILE%\\Downloads", recursive: false, pattern: "*.pdf", event: "created" }],
+    steps: [
+      step("p1", { type: "movePath", source: "{{file}}", destination: "%USERPROFILE%\\Documents\\PDFs\\", overwrite: false }),
+      step("p2", { type: "runCommand", command: "Get-ChildItem $env:USERPROFILE\\Documents\\PDFs | Measure-Object", shell: "powerShell", workingDir: "", timeoutSecs: 60 }),
+    ],
+    options: opts,
+    approvedHash: null,
+    approved: false,
+    createdAt: iso(-200),
+    updatedAt: iso(-20),
+    lastRunAt: null,
+    lastStatus: null,
+    nextRunAt: null,
+  },
+  {
+    id: "t5",
+    name: "Tidy Downloads",
+    description: "",
+    enabled: false,
+    triggers: [{ type: "weekly", days: [0], time: "10:00:00" }],
+    steps: [step("d1", { type: "deletePath", path: "%USERPROFILE%\\Downloads\\*", recursive: true, permanent: false, olderThanDays: 30 })],
+    options: opts,
+    approvedHash: "x",
+    approved: true,
+    createdAt: iso(-9000),
+    updatedAt: iso(-900),
+    lastRunAt: iso(-60 * 24 * 3),
+    lastStatus: "success",
+    nextRunAt: null,
+  },
+  {
+    id: "t6",
+    name: "Nightly shutdown",
+    description: "",
+    enabled: true,
+    triggers: [{ type: "weekly", days: [0, 1, 2, 3, 4], time: "23:30:00" }],
+    steps: [
+      step("n1", { type: "system", op: { kind: "setVolume", percent: 25 } }),
+      step("n2", { type: "system", op: { kind: "speak", text: "The computer will shut down in five minutes." } }),
+      step("n3", { type: "system", op: { kind: "shutdown", delaySecs: 300, force: false } }),
+    ],
+    options: opts,
+    approvedHash: "x",
+    approved: true,
+    createdAt: iso(-9000),
+    updatedAt: iso(-900),
+    lastRunAt: null,
+    lastStatus: null,
+    nextRunAt: todayAt(23, 30),
+  },
+];
+
+const runs: Run[] = [
+  { id: 9, taskId: "t3", taskName: "Break reminder", source: "schedule", status: "running", startedAt: iso(-0.2), finishedAt: null, durationMs: null, error: null, stepsTotal: 2, stepsOk: 1 },
+  { id: 8, taskId: "t3", taskName: "Break reminder", source: "schedule", status: "success", startedAt: iso(-25), finishedAt: iso(-25), durationMs: 1240, error: null, stepsTotal: 2, stepsOk: 2 },
+  { id: 7, taskId: "t3", taskName: "Break reminder", source: "schedule", status: "success", startedAt: iso(-85), finishedAt: iso(-85), durationMs: 1180, error: null, stepsTotal: 2, stepsOk: 2 },
+  { id: 6, taskId: "t1", taskName: "Start my workday", source: "schedule", status: "success", startedAt: todayAt(8), finishedAt: todayAt(8), durationMs: 6400, error: null, stepsTotal: 4, stepsOk: 4 },
+  { id: 5, taskId: "t2", taskName: "Nightly backup", source: "missed", status: "failed", startedAt: todayAt(7, 2), finishedAt: todayAt(7, 2), durationMs: 812, error: "Copy Documents\\Projects: D:\\Backups not found", stepsTotal: 1, stepsOk: 0 },
+  { id: 4, taskId: "t3", taskName: "Break reminder", source: "manual", status: "cancelled", startedAt: todayAt(6, 30), finishedAt: todayAt(6, 30), durationMs: 300, error: "Stopped by user", stepsTotal: 2, stepsOk: 0 },
+];
+
+const logs: RunLog[] = [
+  { id: 1, runId: 5, ts: todayAt(7, 2), level: "info", stepIndex: null, stepName: null, message: "Run started (missed)", output: null, durationMs: null },
+  { id: 2, runId: 5, ts: todayAt(7, 2), level: "warning", stepIndex: 0, stepName: "Copy files", message: "Attempt 1/3 failed: D:\\Backups not found — retrying in 30s", output: null, durationMs: 12 },
+  { id: 3, runId: 5, ts: todayAt(7, 2), level: "error", stepIndex: 0, stepName: "Copy files", message: "D:\\Backups not found", output: "C:\\Users\\you\\Documents\\Projects → D:\\Backups\\Projects-2026-12-01", durationMs: 9 },
+];
+
+let settings: Settings = {
+  theme: "system",
+  launchAtLogin: true,
+  closeToTray: true,
+  startMinimized: true,
+  notifyOnFailure: true,
+  notifyOnSuccess: false,
+  logRetentionDays: 30,
+  defaultRetryCount: 0,
+  defaultRetryDelaySecs: 30,
+  defaultRunMissed: true,
+  emergencyHotkey: "CommandOrControl+Alt+Shift+X",
+  paused: false,
+  permissions: { apps: true, commands: true, scripts: true, files: true, delete: true, services: false, system: true, approvedServices: ["Spooler"], powershellBypass: false },
+};
+
+function preview(count: number) {
+  return Array.from({ length: count }, (_, i) => iso(35 + i * 60));
+}
+
+export function installMockBackend() {
+  mockWindows("main");
+  mockIPC((cmd, args) => {
+    const a = (args ?? {}) as Record<string, unknown>;
+    switch (cmd) {
+      case "list_tasks":
+        return tasks;
+      case "get_task":
+        return tasks.find((t) => t.id === a.id) ?? null;
+      case "get_stats":
+        return {
+          totalTasks: tasks.length,
+          enabledTasks: 4,
+          needsApproval: 1,
+          runsToday: 5,
+          failedToday: 1,
+          successRate7d: 0.94,
+          avgDurationMs7d: 2140,
+          activity: [6, 5, 7, 4, 8, 3, 5].map((s, i) => ({ date: new Date(now - (6 - i) * 86_400_000).toISOString().slice(0, 10), success: s, failed: i === 2 || i === 6 ? 1 : 0 })),
+        };
+      case "engine_status":
+        return { paused: settings.paused, startedAt: iso(-300), running: [{ runId: 9, taskId: "t3", taskName: "Break reminder", startedAt: iso(-0.2), currentStep: "Time for a break" }] };
+      case "list_runs": {
+        const f = (a.filter ?? {}) as { from?: string };
+        const list = f.from ? runs.filter((r) => r.startedAt >= f.from!) : runs;
+        return { runs: list, total: list.length };
+      }
+      case "get_run":
+        return runs.find((r) => r.id === a.runId) ?? null;
+      case "run_logs":
+        return logs.filter((l) => l.runId === a.runId);
+      case "list_events":
+        return [
+          { id: 5, ts: iso(-0.2), level: "info", message: "Skipped “File new PDFs” — needs approval", taskId: "t4" },
+          { id: 4, ts: iso(-20), level: "info", message: "Created “File new PDFs” (needs approval)", taskId: "t4" },
+          { id: 3, ts: todayAt(7, 2), level: "warning", message: "Missed “Nightly backup” scheduled for 23:00 — running now", taskId: "t2" },
+          { id: 2, ts: todayAt(7), level: "info", message: "Scheduler started", taskId: null },
+        ];
+      case "monitor_status":
+        return [
+          { taskId: "t4", taskName: "File new PDFs", triggerIndex: 0, kind: "file", description: "When a *.pdf file is created in C:\\Users\\you\\Downloads", active: true, detail: "Watching C:\\Users\\you\\Downloads", lastFiredAt: iso(-90) },
+        ];
+      case "get_settings":
+        return settings;
+      case "save_settings":
+        settings = a.settings as Settings;
+        return settings;
+      case "preview_schedule":
+        return preview((a.count as number) ?? 5);
+      case "list_secrets":
+        return ["GITHUB_TOKEN"];
+      case "list_processes":
+        return ["chrome.exe", "explorer.exe", "Notion.exe", "Code.exe"];
+      case "app_info":
+        return { version: "0.1.0", dataDir: "C:\\Users\\you\\AppData\\Roaming\\com.smartlife.scheduler", platform: "windows", autostartEnabled: true, idleSupported: true };
+      case "run_quick_action":
+        return 42;
+      case "validate_task":
+        return null;
+      case "plugin:event|listen":
+        return 1;
+      default:
+        return null;
+    }
+  });
+}

@@ -1,0 +1,305 @@
+import { useQuery } from "@tanstack/react-query";
+import clsx from "clsx";
+import { Plus, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { api } from "../lib/api";
+import { DAY_SHORT, EVENT_TRIGGERS, MONTHS, TIME_TRIGGERS, TRIGGERS, describeTrigger } from "../lib/catalog";
+import { formatDateTime, fromDateTimeInput, fromTimeInput, relative, toDateTimeInput, toTimeInput } from "../lib/format";
+import type { Trigger, TriggerType } from "../lib/types";
+import { PathInput } from "./PathInput";
+import { Checkbox, Field, IconButton, Input, NumberInput, Select } from "./ui";
+
+export function DayPicker({ days, onChange }: { days: number[]; onChange: (d: number[]) => void }) {
+  return (
+    <div className="flex gap-1" role="group" aria-label="Days of the week">
+      {[1, 2, 3, 4, 5, 6, 0].map((d) => {
+        const on = days.includes(d);
+        return (
+          <button
+            key={d}
+            type="button"
+            aria-pressed={on}
+            onClick={() => onChange(on ? days.filter((x) => x !== d) : [...days, d].sort())}
+            className={clsx(
+              "h-8 w-11 rounded-md border text-[12.5px] font-medium transition-colors",
+              on ? "border-signal bg-signal-soft text-signal-text" : "border-line bg-panel text-ink-2 hover:border-line-strong",
+            )}
+          >
+            {DAY_SHORT[d]}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function ProcessInput({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const { data = [] } = useQuery({ queryKey: ["processes"], queryFn: api.listProcesses, staleTime: 30_000 });
+  return (
+    <>
+      <Input mono list="running-processes" value={value} onChange={(e) => onChange(e.target.value)} placeholder="chrome.exe" />
+      <datalist id="running-processes">
+        {data.map((p) => (
+          <option key={p} value={p} />
+        ))}
+      </datalist>
+    </>
+  );
+}
+
+/** Fields for one trigger. */
+export function TriggerFields({ trigger, onChange }: { trigger: Trigger; onChange: (t: Trigger) => void }) {
+  const set = (patch: Partial<Trigger>) => onChange({ ...trigger, ...patch } as Trigger);
+  switch (trigger.type) {
+    case "once":
+      return (
+        <Field label="Date and time">
+          <Input type="datetime-local" value={toDateTimeInput(trigger.at)} onChange={(e) => set({ at: fromDateTimeInput(e.target.value) })} />
+        </Field>
+      );
+    case "interval":
+      return (
+        <div className="grid grid-cols-[120px_160px_1fr] gap-3">
+          <Field label="Every">
+            <NumberInput min={1} value={trigger.every} onChange={(every) => set({ every })} />
+          </Field>
+          <Field label="Unit">
+            <Select value={trigger.unit} onChange={(e) => set({ unit: e.target.value as "minutes" })}>
+              <option value="minutes">minutes</option>
+              <option value="hours">hours</option>
+              <option value="days">days</option>
+            </Select>
+          </Field>
+          <Field label="Starting from">
+            <Input type="datetime-local" value={toDateTimeInput(trigger.startAt)} onChange={(e) => set({ startAt: fromDateTimeInput(e.target.value) })} />
+          </Field>
+        </div>
+      );
+    case "daily":
+      return (
+        <Field label="Time" className="w-40">
+          <Input type="time" value={toTimeInput(trigger.time)} onChange={(e) => set({ time: fromTimeInput(e.target.value) })} />
+        </Field>
+      );
+    case "weekly":
+      return (
+        <div className="flex flex-wrap items-end gap-4">
+          <Field label="Days">
+            <DayPicker days={trigger.days} onChange={(days) => set({ days })} />
+          </Field>
+          <Field label="Time" className="w-40">
+            <Input type="time" value={toTimeInput(trigger.time)} onChange={(e) => set({ time: fromTimeInput(e.target.value) })} />
+          </Field>
+        </div>
+      );
+    case "monthly":
+      return (
+        <div className="flex flex-wrap items-end gap-4">
+          <Field label="Day of the month" className="w-48">
+            <Select value={trigger.day} onChange={(e) => set({ day: Number(e.target.value) })}>
+              {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+              <option value={-1}>Last day</option>
+            </Select>
+          </Field>
+          <Field label="Time" className="w-40">
+            <Input type="time" value={toTimeInput(trigger.time)} onChange={(e) => set({ time: fromTimeInput(e.target.value) })} />
+          </Field>
+        </div>
+      );
+    case "yearly":
+      return (
+        <div className="flex flex-wrap items-end gap-4">
+          <Field label="Month" className="w-44">
+            <Select value={trigger.month} onChange={(e) => set({ month: Number(e.target.value) })}>
+              {MONTHS.map((m, i) => (
+                <option key={m} value={i + 1}>
+                  {m}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Day" className="w-24">
+            <NumberInput min={1} max={31} value={trigger.day} onChange={(day) => set({ day })} />
+          </Field>
+          <Field label="Time" className="w-40">
+            <Input type="time" value={toTimeInput(trigger.time)} onChange={(e) => set({ time: fromTimeInput(e.target.value) })} />
+          </Field>
+        </div>
+      );
+    case "cron":
+      return (
+        <Field label="Cron expression" hint="minute hour day-of-month month day-of-week — e.g. “*/15 8-18 * * 1-5” runs every 15 minutes during working hours.">
+          <Input mono value={trigger.expression} onChange={(e) => set({ expression: e.target.value })} />
+        </Field>
+      );
+    case "startup":
+    case "logon":
+      return (
+        <Field
+          label="Delay"
+          className="w-48"
+          hint={trigger.type === "startup" ? "Runs once per boot, when Smart Scheduler starts within 10 minutes of the computer starting." : "Runs when Windows signs you in and starts Smart Scheduler."}
+        >
+          <NumberInput suffix="sec" value={trigger.delaySecs} onChange={(delaySecs) => set({ delaySecs })} />
+        </Field>
+      );
+    case "processStarted":
+    case "processStopped":
+      return (
+        <Field label="Program" hint="The executable name as shown in Task Manager → Details.">
+          <ProcessInput value={trigger.process} onChange={(process) => set({ process })} />
+        </Field>
+      );
+    case "fileChanged":
+      return (
+        <div className="space-y-3">
+          <Field label="Folder to watch">
+            <PathInput kind="folder" value={trigger.path} onChange={(path) => set({ path })} placeholder="C:\Users\you\Downloads" />
+          </Field>
+          <div className="flex flex-wrap items-end gap-4">
+            <Field label="When a file" className="w-44">
+              <Select value={trigger.event} onChange={(e) => set({ event: e.target.value as "any" })}>
+                <option value="created">appears</option>
+                <option value="modified">is modified</option>
+                <option value="removed">is deleted</option>
+                <option value="any">changes in any way</option>
+              </Select>
+            </Field>
+            <Field label="Matching" className="w-44" hint="Leave empty for any file">
+              <Input mono value={trigger.pattern} onChange={(e) => set({ pattern: e.target.value })} placeholder="*.pdf" />
+            </Field>
+            <div className="pb-6">
+              <Checkbox checked={trigger.recursive} onChange={(recursive) => set({ recursive })}>
+                Include subfolders
+              </Checkbox>
+            </div>
+          </div>
+          <p className="text-[12px] text-ink-3">Fires once the folder is quiet for 1.5 seconds, so large copies finish first. Use {"{{file}}"} in actions for the file's path.</p>
+        </div>
+      );
+    case "systemCondition": {
+      const unit = trigger.metric === "idleSeconds" ? "sec" : "%";
+      return (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-end gap-3">
+            <Field label="When" className="w-48">
+              <Select value={trigger.metric} onChange={(e) => set({ metric: e.target.value as "cpuPercent" })}>
+                <option value="cpuPercent">CPU usage</option>
+                <option value="memoryPercent">Memory usage</option>
+                <option value="diskFreePercent">Free disk space</option>
+                <option value="idleSeconds">I've been idle (no input)</option>
+              </Select>
+            </Field>
+            <Field label="Is" className="w-32">
+              <Select value={trigger.comparison} onChange={(e) => set({ comparison: e.target.value as "above" })}>
+                <option value="above">above</option>
+                <option value="below">below</option>
+              </Select>
+            </Field>
+            <Field label="Threshold" className="w-32">
+              <NumberInput suffix={unit} value={trigger.threshold} onChange={(threshold) => set({ threshold })} />
+            </Field>
+            {trigger.metric === "diskFreePercent" && (
+              <Field label="Drive" className="w-28">
+                <Input mono value={trigger.disk} onChange={(e) => set({ disk: e.target.value })} placeholder="C:\" />
+              </Field>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <Field label="For at least" className="w-36">
+              <NumberInput suffix="sec" value={trigger.sustainSecs} onChange={(sustainSecs) => set({ sustainSecs })} />
+            </Field>
+            <Field label="Wait between runs" className="w-40">
+              <NumberInput suffix="sec" value={trigger.cooldownSecs} onChange={(cooldownSecs) => set({ cooldownSecs })} />
+            </Field>
+          </div>
+        </div>
+      );
+    }
+  }
+}
+
+function TriggerTypeSelect({ value, onChange }: { value: TriggerType; onChange: (t: TriggerType) => void }) {
+  return (
+    <Select value={value} onChange={(e) => onChange(e.target.value as TriggerType)} className="w-64">
+      <optgroup label="On a schedule">
+        {TIME_TRIGGERS.map((t) => (
+          <option key={t} value={t}>
+            {TRIGGERS[t].label}
+          </option>
+        ))}
+      </optgroup>
+      <optgroup label="When something happens">
+        {EVENT_TRIGGERS.map((t) => (
+          <option key={t} value={t}>
+            {TRIGGERS[t].label}
+          </option>
+        ))}
+      </optgroup>
+    </Select>
+  );
+}
+
+/** Editable list of triggers with a live preview of upcoming runs. */
+export function TriggerList({ triggers, onChange }: { triggers: Trigger[]; onChange: (t: Trigger[]) => void }) {
+  const [adding, setAdding] = useState<TriggerType>("daily");
+  const { data: preview = [] } = useQuery({
+    queryKey: ["preview", JSON.stringify(triggers)],
+    queryFn: () => api.previewSchedule(triggers, 5),
+    enabled: triggers.some((t) => TIME_TRIGGERS.includes(t.type)),
+  });
+
+  return (
+    <div className="space-y-3">
+      {triggers.map((t, i) => {
+        const Icon = TRIGGERS[t.type].icon;
+        return (
+          <div key={i} className="rounded-lg border border-line bg-panel">
+            <div className="flex items-center gap-3 border-b border-line px-4 py-2.5">
+              <Icon className="size-4 text-signal-text" />
+              <TriggerTypeSelect value={t.type} onChange={(type) => onChange(triggers.map((x, j) => (j === i ? TRIGGERS[type].make() : x)))} />
+              <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink-2">{describeTrigger(t)}</span>
+              <IconButton label="Remove trigger" tone="danger" onClick={() => onChange(triggers.filter((_, j) => j !== i))}>
+                <Trash2 className="size-4" />
+              </IconButton>
+            </div>
+            <div className="p-4">
+              <TriggerFields trigger={t} onChange={(nt) => onChange(triggers.map((x, j) => (j === i ? nt : x)))} />
+            </div>
+          </div>
+        );
+      })}
+
+      <div className="flex items-center gap-2">
+        <TriggerTypeSelect value={adding} onChange={setAdding} />
+        <button
+          type="button"
+          onClick={() => onChange([...triggers, TRIGGERS[adding].make()])}
+          className="inline-flex h-9 items-center gap-1.5 rounded-md border border-dashed border-line-strong px-3 text-[13px] font-medium text-ink-2 hover:border-signal hover:text-ink"
+        >
+          <Plus className="size-4" />
+          {triggers.length ? "Add another trigger" : "Add trigger"}
+        </button>
+      </div>
+      {triggers.length === 0 && <p className="text-[12.5px] text-ink-3">Without a trigger the task only runs when you press “Run now” or another workflow calls it.</p>}
+
+      {preview.length > 0 && (
+        <div className="rounded-lg bg-sunken px-4 py-3">
+          <div className="mb-1.5 text-[12.5px] font-semibold text-ink-2">Next runs</div>
+          <ol className="space-y-0.5 text-[13px]">
+            {preview.map((p) => (
+              <li key={p} className="num flex gap-3">
+                <span className="w-48">{formatDateTime(p)}</span>
+                <span className="text-ink-3">{relative(p)}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+    </div>
+  );
+}

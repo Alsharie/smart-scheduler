@@ -1,0 +1,160 @@
+import { QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { listen } from "@tauri-apps/api/event";
+import { useEffect } from "react";
+import { toast } from "sonner";
+import { api, errorText } from "./api";
+import type { RunFilter, Settings, Task } from "./types";
+
+export const queryClient = new QueryClient({
+  defaultOptions: { queries: { staleTime: 5_000, refetchOnWindowFocus: false, retry: 1 } },
+});
+
+export const keys = {
+  tasks: ["tasks"] as const,
+  task: (id: string) => ["tasks", id] as const,
+  runs: (f: RunFilter) => ["runs", f] as const,
+  logs: (id: number) => ["runs", "logs", id] as const,
+  events: ["events"] as const,
+  stats: ["stats"] as const,
+  status: ["status"] as const,
+  monitors: ["monitors"] as const,
+  settings: ["settings"] as const,
+  secrets: ["secrets"] as const,
+  info: ["info"] as const,
+};
+
+/** The engine emits "engine-changed" with what changed; refetch the affected data. */
+export function useEngineEvents() {
+  const qc = useQueryClient();
+  useEffect(() => {
+    let timer: number | undefined;
+    const pending = new Set<string>();
+    const flush = () => {
+      for (const what of pending) {
+        if (what === "tasks") {
+          qc.invalidateQueries({ queryKey: keys.tasks });
+          qc.invalidateQueries({ queryKey: keys.monitors });
+          qc.invalidateQueries({ queryKey: keys.stats });
+        }
+        if (what === "runs") {
+          qc.invalidateQueries({ queryKey: ["runs"] });
+          qc.invalidateQueries({ queryKey: keys.stats });
+          qc.invalidateQueries({ queryKey: keys.events });
+        }
+        if (what === "settings") qc.invalidateQueries({ queryKey: keys.settings });
+        if (what === "engine" || what === "settings") {
+          qc.invalidateQueries({ queryKey: keys.status });
+          qc.invalidateQueries({ queryKey: keys.events });
+        }
+      }
+      pending.clear();
+      timer = undefined;
+    };
+    const unlisten = listen<string>("engine-changed", (e) => {
+      pending.add(e.payload);
+      // Coalesce bursts (each step of a run emits).
+      if (timer === undefined) timer = window.setTimeout(flush, 150);
+    });
+    return () => {
+      unlisten.then((f) => f());
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [qc]);
+}
+
+export const useTasks = () => useQuery({ queryKey: keys.tasks, queryFn: api.listTasks });
+export const useTask = (id: string | undefined) =>
+  useQuery({ queryKey: keys.task(id ?? ""), queryFn: () => api.getTask(id!), enabled: !!id });
+export const useStats = () => useQuery({ queryKey: keys.stats, queryFn: api.getStats, refetchInterval: 60_000 });
+export const useEngineStatus = () =>
+  useQuery({ queryKey: keys.status, queryFn: api.engineStatus, refetchInterval: 10_000 });
+export const useMonitors = () => useQuery({ queryKey: keys.monitors, queryFn: api.monitorStatus, refetchInterval: 3_000 });
+export const useEvents = (limit = 30) =>
+  useQuery({ queryKey: [...keys.events, limit], queryFn: () => api.listEvents(limit) });
+export const useRuns = (filter: RunFilter) =>
+  useQuery({ queryKey: keys.runs(filter), queryFn: () => api.listRuns(filter), placeholderData: (p) => p });
+export const useRunLogs = (id: number | null) =>
+  useQuery({ queryKey: keys.logs(id ?? 0), queryFn: () => api.runLogs(id!), enabled: id !== null });
+export const useSettings = () => useQuery({ queryKey: keys.settings, queryFn: api.getSettings });
+export const useSecrets = () => useQuery({ queryKey: keys.secrets, queryFn: api.listSecrets });
+export const useAppInfo = () => useQuery({ queryKey: keys.info, queryFn: api.appInfo });
+
+function onError(e: unknown) {
+  toast.error(errorText(e));
+}
+
+export function useTaskActions() {
+  const qc = useQueryClient();
+  const refresh = () => qc.invalidateQueries({ queryKey: keys.tasks });
+  return {
+    runNow: useMutation({
+      mutationFn: (t: Task) => api.runTaskNow(t.id),
+      onSuccess: (runId, t) =>
+        runId === null
+          ? toast.info(`“${t.name}” is already running`)
+          : toast.success(`Started “${t.name}”`),
+      onError,
+    }),
+    setEnabled: useMutation({
+      mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => api.setTaskEnabled(id, enabled),
+      onSuccess: refresh,
+      onError,
+    }),
+    remove: useMutation({
+      mutationFn: (t: Task) => api.deleteTask(t.id),
+      onSuccess: (_, t) => {
+        refresh();
+        toast.success(`Deleted “${t.name}”`);
+      },
+      onError,
+    }),
+    duplicate: useMutation({
+      mutationFn: (t: Task) => api.duplicateTask(t.id),
+      onSuccess: (copy) => {
+        refresh();
+        toast.success(`Created “${copy.name}” (disabled)`);
+      },
+      onError,
+    }),
+    approve: useMutation({
+      mutationFn: (t: Task) => api.approveTask(t.id),
+      onSuccess: (t) => {
+        refresh();
+        toast.success(`Approved “${t.name}”`);
+      },
+      onError,
+    }),
+  };
+}
+
+export function useSaveSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (s: Settings) => api.saveSettings(s),
+    onSuccess: (s) => qc.setQueryData(keys.settings, s),
+    onError,
+  });
+}
+
+export function useEngineControls() {
+  const qc = useQueryClient();
+  return {
+    setPaused: useMutation({
+      mutationFn: (paused: boolean) => api.setPaused(paused),
+      onSuccess: (_, paused) => {
+        qc.invalidateQueries({ queryKey: keys.status });
+        qc.invalidateQueries({ queryKey: keys.settings });
+        toast(paused ? "All automations paused" : "Automations resumed");
+      },
+      onError,
+    }),
+    emergencyStop: useMutation({
+      mutationFn: api.emergencyStop,
+      onSuccess: (n) => {
+        qc.invalidateQueries({ queryKey: keys.status });
+        toast.warning(`Emergency stop: ${n} run(s) cancelled, all automations paused`);
+      },
+      onError,
+    }),
+  };
+}

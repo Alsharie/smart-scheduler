@@ -1,0 +1,60 @@
+import { invoke } from "@tauri-apps/api/core";
+import type {
+  Action,
+  ActivityEvent,
+  AppInfo,
+  EngineStatus,
+  MonitorStatus,
+  Run,
+  RunFilter,
+  RunLog,
+  Settings,
+  Stats,
+  Task,
+  Trigger,
+} from "./types";
+
+/** Typed wrappers over the Rust commands in src-tauri/src/commands.rs. */
+export const api = {
+  listTasks: () => invoke<Task[]>("list_tasks"),
+  getTask: (id: string) => invoke<Task | null>("get_task", { id }),
+  saveTask: (task: Task, approve: boolean) => invoke<Task>("save_task", { task, approve }),
+  approveTask: (id: string) => invoke<Task>("approve_task", { id }),
+  deleteTask: (id: string) => invoke<void>("delete_task", { id }),
+  setTaskEnabled: (id: string, enabled: boolean) => invoke<void>("set_task_enabled", { id, enabled }),
+  duplicateTask: (id: string) => invoke<Task>("duplicate_task", { id }),
+  runTaskNow: (id: string) => invoke<number | null>("run_task_now", { id }),
+  runQuickAction: (action: Action) => invoke<number | null>("run_quick_action", { action }),
+  cancelRun: (runId: number) => invoke<boolean>("cancel_run", { runId }),
+  emergencyStop: () => invoke<number>("emergency_stop"),
+  setPaused: (paused: boolean) => invoke<void>("set_paused", { paused }),
+  engineStatus: () => invoke<EngineStatus>("engine_status"),
+  monitorStatus: () => invoke<MonitorStatus[]>("monitor_status"),
+  listRuns: (filter: RunFilter) => invoke<{ runs: Run[]; total: number }>("list_runs", { filter }),
+  getRun: (runId: number) => invoke<Run | null>("get_run", { runId }),
+  runLogs: (runId: number) => invoke<RunLog[]>("run_logs", { runId }),
+  listEvents: (limit = 50) => invoke<ActivityEvent[]>("list_events", { limit }),
+  getStats: () => invoke<Stats>("get_stats"),
+  getSettings: () => invoke<Settings>("get_settings"),
+  saveSettings: (settings: Settings) => invoke<Settings>("save_settings", { settings }),
+  previewSchedule: (triggers: Trigger[], count = 5) => invoke<string[]>("preview_schedule", { triggers, count }),
+  describeAction: (action: Action) => invoke<string>("describe_action", { action }),
+  validateTask: (task: Task) => invoke<string | null>("validate_task", { task }),
+  listProcesses: () => invoke<string[]>("list_processes"),
+  exportTasks: (path: string, ids?: string[]) => invoke<number>("export_tasks", { path, ids: ids ?? null }),
+  importTasks: (path: string) => invoke<number>("import_tasks", { path }),
+  backup: (path: string) => invoke<number>("backup", { path }),
+  restore: (path: string) => invoke<number>("restore", { path }),
+  clearHistory: () => invoke<void>("clear_history"),
+  listSecrets: () => invoke<string[]>("list_secrets"),
+  setSecret: (name: string, value: string) => invoke<void>("set_secret", { name, value }),
+  deleteSecret: (name: string) => invoke<void>("delete_secret", { name }),
+  appInfo: () => invoke<AppInfo>("app_info"),
+  openDataFolder: () => invoke<void>("open_data_folder"),
+};
+
+export function errorText(e: unknown): string {
+  if (typeof e === "string") return e;
+  if (e instanceof Error) return e.message;
+  return String(e);
+}

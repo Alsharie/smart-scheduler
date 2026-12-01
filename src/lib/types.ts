@@ -1,0 +1,263 @@
+// Mirrors crates/scheduler-core/src/model.rs (serde camelCase, `type` tags).
+
+export type IntervalUnit = "minutes" | "hours" | "days";
+export type FileEventKind = "any" | "created" | "modified" | "removed";
+export type Metric = "cpuPercent" | "memoryPercent" | "diskFreePercent" | "idleSeconds";
+export type Comparison = "above" | "below";
+
+/** Local wall-clock date-time "YYYY-MM-DDTHH:MM:SS" (no zone). */
+export type NaiveDateTime = string;
+/** "HH:MM:SS" */
+export type NaiveTime = string;
+
+export type Trigger =
+  | { type: "once"; at: NaiveDateTime }
+  | { type: "interval"; every: number; unit: IntervalUnit; startAt: NaiveDateTime }
+  | { type: "daily"; time: NaiveTime }
+  | { type: "weekly"; days: number[]; time: NaiveTime }
+  | { type: "monthly"; day: number; time: NaiveTime }
+  | { type: "yearly"; month: number; day: number; time: NaiveTime }
+  | { type: "cron"; expression: string }
+  | { type: "startup"; delaySecs: number }
+  | { type: "logon"; delaySecs: number }
+  | { type: "processStarted"; process: string }
+  | { type: "processStopped"; process: string }
+  | { type: "fileChanged"; path: string; recursive: boolean; pattern: string; event: FileEventKind }
+  | {
+      type: "systemCondition";
+      metric: Metric;
+      comparison: Comparison;
+      threshold: number;
+      sustainSecs: number;
+      cooldownSecs: number;
+      disk: string;
+    };
+
+export type TriggerType = Trigger["type"];
+
+export type Shell = "powerShell" | "cmd" | "sh" | "bash";
+export type Interpreter = "auto" | "powerShell" | "cmd" | "python" | "node" | "bash";
+export type ServiceOperation = "start" | "stop" | "restart";
+
+export type Action =
+  | { type: "openApp"; path: string; args: string; workingDir: string }
+  | { type: "closeApp"; process: string; force: boolean }
+  | { type: "openUrl"; url: string }
+  | { type: "runCommand"; command: string; shell: Shell; workingDir: string; timeoutSecs: number }
+  | { type: "runScript"; path: string; args: string; interpreter: Interpreter; workingDir: string; timeoutSecs: number }
+  | { type: "createFile"; path: string; content: string; overwrite: boolean }
+  | { type: "createFolder"; path: string }
+  | { type: "copyPath"; source: string; destination: string; overwrite: boolean }
+  | { type: "movePath"; source: string; destination: string; overwrite: boolean }
+  | { type: "renamePath"; path: string; newName: string }
+  | { type: "deletePath"; path: string; recursive: boolean; permanent: boolean; olderThanDays: number }
+  | { type: "notify"; title: string; message: string }
+  | { type: "playSound"; path: string }
+  | { type: "runTask"; taskId: string }
+  | { type: "service"; name: string; operation: ServiceOperation }
+  | { type: "wait"; seconds: number }
+  | { type: "system"; op: SystemOp };
+
+/** Prebuilt system actions (crates/scheduler-core/src/model.rs → SystemOp). */
+export type SystemOp =
+  | { kind: "lockScreen" }
+  | { kind: "sleep" }
+  | { kind: "hibernate" }
+  | { kind: "signOut" }
+  | { kind: "shutdown"; delaySecs: number; force: boolean }
+  | { kind: "restart"; delaySecs: number; force: boolean }
+  | { kind: "cancelShutdown" }
+  | { kind: "turnOffDisplay" }
+  | { kind: "keepAwake"; minutes: number }
+  | { kind: "setVolume"; percent: number }
+  | { kind: "mute" }
+  | { kind: "unmute" }
+  | { kind: "mediaPlayPause" }
+  | { kind: "mediaNext" }
+  | { kind: "mediaPrevious" }
+  | { kind: "speak"; text: string }
+  | { kind: "setTheme"; dark: boolean }
+  | { kind: "setWallpaper"; path: string }
+  | { kind: "showDesktop" }
+  | { kind: "emptyRecycleBin" }
+  | { kind: "clearTempFiles"; olderThanDays: number }
+  | { kind: "flushDns" }
+  | { kind: "wifiDisconnect" }
+  | { kind: "wifiConnect"; profile: string }
+  | { kind: "screenshot"; folder: string }
+  | { kind: "openFolder"; path: string }
+  | { kind: "copyText"; text: string };
+
+export type SystemOpKind = SystemOp["kind"];
+
+export type ActionType = Action["type"];
+
+export type Check =
+  | { type: "processRunning"; process: string }
+  | { type: "pathExists"; path: string }
+  | { type: "timeBetween"; start: NaiveTime; end: NaiveTime }
+  | { type: "dayOfWeek"; days: number[] }
+  | { type: "previousStepSucceeded" };
+
+export type Condition = Check & { negate: boolean };
+
+export interface Step {
+  id: string;
+  enabled: boolean;
+  name: string;
+  action: Action;
+  condition: Condition | null;
+  continueOnError: boolean;
+}
+
+export interface TaskOptions {
+  retryCount: number;
+  retryDelaySecs: number;
+  runMissed: boolean;
+  allowOverlap: boolean;
+  timeoutSecs: number;
+}
+
+export type RunStatus = "running" | "success" | "partial" | "failed" | "cancelled" | "interrupted";
+
+export interface Task {
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  triggers: Trigger[];
+  steps: Step[];
+  options: TaskOptions;
+  approvedHash: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+  lastRunAt: string | null;
+  lastStatus: RunStatus | null;
+  nextRunAt: string | null;
+  /** Computed by the engine: current steps match what the user approved. */
+  approved?: boolean;
+}
+
+export interface Run {
+  id: number;
+  taskId: string;
+  taskName: string;
+  source: string;
+  status: RunStatus;
+  startedAt: string;
+  finishedAt: string | null;
+  durationMs: number | null;
+  error: string | null;
+  stepsTotal: number;
+  stepsOk: number;
+}
+
+export type LogLevel = "info" | "success" | "warning" | "error";
+
+export interface RunLog {
+  id: number;
+  runId: number;
+  ts: string;
+  level: LogLevel;
+  stepIndex: number | null;
+  stepName: string | null;
+  message: string;
+  output: string | null;
+  durationMs: number | null;
+}
+
+export interface ActivityEvent {
+  id: number;
+  ts: string;
+  level: LogLevel;
+  message: string;
+  taskId: string | null;
+}
+
+export interface RunFilter {
+  taskId?: string | null;
+  status?: RunStatus | null;
+  search?: string | null;
+  from?: string | null;
+  to?: string | null;
+  limit?: number;
+  offset?: number;
+}
+
+export interface Permissions {
+  apps: boolean;
+  commands: boolean;
+  scripts: boolean;
+  files: boolean;
+  delete: boolean;
+  services: boolean;
+  system: boolean;
+  approvedServices: string[];
+  powershellBypass: boolean;
+}
+
+export interface Settings {
+  theme: "system" | "light" | "dark";
+  launchAtLogin: boolean;
+  closeToTray: boolean;
+  startMinimized: boolean;
+  notifyOnFailure: boolean;
+  notifyOnSuccess: boolean;
+  logRetentionDays: number;
+  defaultRetryCount: number;
+  defaultRetryDelaySecs: number;
+  defaultRunMissed: boolean;
+  emergencyHotkey: string;
+  paused: boolean;
+  permissions: Permissions;
+}
+
+export interface DayActivity {
+  date: string;
+  success: number;
+  failed: number;
+}
+
+export interface Stats {
+  totalTasks: number;
+  enabledTasks: number;
+  needsApproval: number;
+  runsToday: number;
+  failedToday: number;
+  successRate7d: number | null;
+  avgDurationMs7d: number | null;
+  activity: DayActivity[];
+}
+
+export interface RunningRun {
+  runId: number;
+  taskId: string;
+  taskName: string;
+  startedAt: string;
+  currentStep: string | null;
+}
+
+export interface EngineStatus {
+  paused: boolean;
+  startedAt: string;
+  running: RunningRun[];
+}
+
+export interface MonitorStatus {
+  taskId: string;
+  taskName: string;
+  triggerIndex: number;
+  kind: string;
+  description: string;
+  active: boolean;
+  detail: string | null;
+  lastFiredAt: string | null;
+}
+
+export interface AppInfo {
+  version: string;
+  dataDir: string;
+  platform: string;
+  autostartEnabled: boolean;
+  idleSupported: boolean;
+}

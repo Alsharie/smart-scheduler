@@ -1,0 +1,116 @@
+import clsx from "clsx";
+import { Plus, Radar } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import { Page, PageHeader } from "../components/PageHeader";
+import { Button, Empty, Panel } from "../components/ui";
+import { EVENT_TRIGGERS, TRIGGERS } from "../lib/catalog";
+import { relative } from "../lib/format";
+import { useAppInfo, useMonitors, useSettings, useTasks } from "../lib/queries";
+import type { TriggerType } from "../lib/types";
+
+const KIND_TO_TYPE: Record<string, TriggerType> = {
+  process: "processStarted",
+  file: "fileChanged",
+  system: "systemCondition",
+  startup: "startup",
+  logon: "logon",
+};
+
+export function Triggers() {
+  const navigate = useNavigate();
+  const { data: monitors = [] } = useMonitors();
+  const { data: tasks = [] } = useTasks();
+  const { data: settings } = useSettings();
+  const { data: info } = useAppInfo();
+  const paused = settings?.paused;
+
+  return (
+    <Page>
+      <PageHeader
+        title="Event triggers"
+        description="Automations that start when something happens on this PC, not at a set time. Live status updates every few seconds."
+        actions={
+          <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => navigate("/create")}>
+            New event automation
+          </Button>
+        }
+      />
+      <div className="space-y-6 px-8">
+        {paused && (
+          <div className="rounded-[10px] border border-signal/50 bg-signal-soft px-4 py-3 text-[13.5px]">
+            Automations are paused. Events are still detected, but nothing runs until you resume.
+          </div>
+        )}
+        <Panel>
+          {monitors.length === 0 ? (
+            <Empty icon={<Radar className="size-8" />} title="No event triggers yet">
+              Add a trigger like “When an app starts” or “When files change in a folder” to any task.
+            </Empty>
+          ) : (
+            <table className="w-full text-[13px]">
+              <thead>
+                <tr className="border-b border-line text-left text-[12px] text-ink-2">
+                  <th className="py-2.5 pl-5 font-medium">Trigger</th>
+                  <th className="py-2.5 font-medium">Task</th>
+                  <th className="py-2.5 font-medium">Status</th>
+                  <th className="py-2.5 pr-5 font-medium">Last fired</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {monitors.map((m) => {
+                  const Icon = TRIGGERS[KIND_TO_TYPE[m.kind] ?? "startup"].icon;
+                  const task = tasks.find((t) => t.id === m.taskId);
+                  return (
+                    <tr key={`${m.taskId}-${m.triggerIndex}`} className="cursor-pointer hover:bg-sunken/60" onClick={() => navigate(`/tasks/${m.taskId}/edit`)}>
+                      <td className="py-3 pl-5">
+                        <div className="flex items-start gap-2.5">
+                          <Icon className="mt-0.5 size-4 shrink-0 text-ink-2" />
+                          <span className="font-medium">{m.description}</span>
+                        </div>
+                      </td>
+                      <td className="py-3 pr-4 text-ink-2">{m.taskName}</td>
+                      <td className="py-3 pr-4">
+                        <div className="flex items-center gap-2">
+                          <span className={clsx("size-2 shrink-0 rounded-full", m.active ? "bg-ok" : "bg-ink-3")} />
+                          <span>{!task?.enabled ? "Task is off" : m.active ? "Listening" : "Not listening"}</span>
+                        </div>
+                        {m.detail && <div className="mt-0.5 text-[12px] text-ink-3">{m.detail}</div>}
+                      </td>
+                      <td className="py-3 pr-5 text-ink-2">{relative(m.lastFiredAt)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </Panel>
+
+        <section>
+          <h2 className="mb-3 text-[15px]">What can start an automation</h2>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {EVENT_TRIGGERS.map((t) => {
+              const meta = TRIGGERS[t];
+              const note = {
+                startup: "Once per boot, when Smart Scheduler starts with Windows.",
+                logon: "Each time you sign in to Windows.",
+                processStarted: "Checks running programs every 2 seconds.",
+                processStopped: "Checks running programs every 2 seconds.",
+                fileChanged: "Uses Windows change notifications. Waits for copies to finish.",
+                systemCondition: info?.idleSupported === false ? "CPU, memory and disk. Idle time isn't available here." : "CPU, memory, free disk space or idle time, sustained for a while.",
+              }[t as string];
+              return (
+                <div key={t} className="flex gap-3 rounded-[10px] border border-line bg-panel p-4">
+                  <meta.icon className="mt-0.5 size-[18px] shrink-0 text-signal-text" strokeWidth={1.8} />
+                  <div>
+                    <div className="text-[13.5px] font-semibold">{meta.label}</div>
+                    <p className="mt-0.5 text-[12.5px] text-ink-2">{note}</p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+    </Page>
+  );
+}

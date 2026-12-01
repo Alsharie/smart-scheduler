@@ -1,0 +1,201 @@
+@import "tailwindcss";
+@import "@fontsource-variable/bricolage-grotesque";
+@import "@fontsource-variable/hanken-grotesk";
+@import "@fontsource-variable/jetbrains-mono";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* Graphite + signal amber. Amber is the only accent; status colours are reserved for status. */
+:root {
+  --canvas: #e9ecef;
+  --surface: #f6f7f8;
+  --panel: #ffffff;
+  --sunken: #f0f2f4;
+  --line: #dde1e6;
+  --line-strong: #c3c9d1;
+  --ink: #1e2430;
+  --ink-2: #566070;
+  --ink-3: #8a93a1;
+  --signal: #e9a100;
+  --signal-ink: #1e2430;
+  --signal-soft: #fff3d1;
+  --signal-text: #9a6800;
+  --ok: #2f8f5b;
+  --ok-soft: #e2f3e9;
+  --bad: #c9372c;
+  --bad-soft: #fbe6e3;
+  --run: #2c6ecb;
+  --run-soft: #e2ecfa;
+  --rail: #1e2430;
+  --rail-ink: #c3cad4;
+  --rail-ink-dim: #8790a0;
+  --rail-hover: #283040;
+  --shadow: 0 1px 2px rgb(30 36 48 / 0.06), 0 4px 14px rgb(30 36 48 / 0.05);
+  --shadow-pop: 0 12px 40px rgb(30 36 48 / 0.22);
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  --canvas: #0e1115;
+  --surface: #13171c;
+  --panel: #1a1f26;
+  --sunken: #161a20;
+  --line: #29303a;
+  --line-strong: #3a4350;
+  --ink: #e6eaf0;
+  --ink-2: #a1aab7;
+  --ink-3: #6e7786;
+  --signal: #f2b33d;
+  --signal-ink: #1a1405;
+  --signal-soft: #34290f;
+  --signal-text: #f2b33d;
+  --ok: #4cb97c;
+  --ok-soft: #142a1e;
+  --bad: #ef6a5e;
+  --bad-soft: #351a19;
+  --run: #66a3f2;
+  --run-soft: #16243a;
+  --rail: #0b0e12;
+  --rail-ink: #c3cad4;
+  --rail-ink-dim: #7a8392;
+  --rail-hover: #171c23;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.3);
+  --shadow-pop: 0 16px 48px rgb(0 0 0 / 0.5);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-panel: var(--panel);
+  --color-sunken: var(--sunken);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-signal: var(--signal);
+  --color-signal-ink: var(--signal-ink);
+  --color-signal-soft: var(--signal-soft);
+  --color-signal-text: var(--signal-text);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-bad: var(--bad);
+  --color-bad-soft: var(--bad-soft);
+  --color-run: var(--run);
+  --color-run-soft: var(--run-soft);
+  --color-rail: var(--rail);
+  --color-rail-ink: var(--rail-ink);
+  --color-rail-ink-dim: var(--rail-ink-dim);
+  --color-rail-hover: var(--rail-hover);
+  --shadow-panel: var(--shadow);
+  --shadow-pop: var(--shadow-pop);
+  --font-display: "Bricolage Grotesque Variable", "Segoe UI", sans-serif;
+  --font-sans: "Hanken Grotesk Variable", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", "Cascadia Mono", Consolas, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    background: var(--canvas);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    font-feature-settings: "tnum" 0;
+    overflow: hidden;
+    user-select: none;
+  }
+  input,
+  textarea,
+  pre,
+  code,
+  [data-selectable] {
+    user-select: text;
+  }
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    letter-spacing: -0.01em;
+    font-weight: 600;
+  }
+  :focus-visible {
+    outline: 2px solid var(--signal);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+  ::selection {
+    background: var(--signal-soft);
+  }
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--line-strong);
+    border-radius: 10px;
+    border: 3px solid transparent;
+    background-clip: content-box;
+  }
+  dialog::backdrop {
+    background: rgb(14 17 21 / 0.45);
+  }
+}
+
+@layer components {
+  .num {
+    font-variant-numeric: tabular-nums;
+  }
+  .field-input {
+    @apply w-full rounded-md border border-line bg-panel px-3 py-2 text-[13.5px] text-ink placeholder:text-ink-3 transition-colors outline-none;
+  }
+  .field-input:focus {
+    border-color: var(--signal);
+    box-shadow: 0 0 0 3px var(--signal-soft);
+  }
+  .field-input[aria-invalid="true"] {
+    border-color: var(--bad);
+  }
+  .code {
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@keyframes pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--run) 50%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 8px transparent;
+  }
+}
+.pulse {
+  animation: pulse-ring 1.6s ease-out infinite;
+}
+
+@keyframes drawer-in {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+}
+.drawer-in {
+  animation: drawer-in 180ms ease-out;
+}

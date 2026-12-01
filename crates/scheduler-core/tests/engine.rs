@@ -1,0 +1,392 @@
+//! End-to-end engine tests: real scheduling, real file/command execution,
+//! approval gate, cancellation and event triggers — no UI involved.
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use chrono::{Local, Timelike};
+use scheduler_core::engine::{Engine, StartOptions};
+use scheduler_core::host::{Change, Host};
+use scheduler_core::model::*;
+
+#[derive(Default)]
+struct TestHost {
+    notes: Mutex<Vec<(String, String)>>,
+}
+
+impl Host for TestHost {
+    fn notify(&self, title: &str, body: &str) {
+        self.notes.lock().unwrap().push((title.into(), body.into()));
+    }
+    fn changed(&self, _what: Change) {}
+}
+
+fn engine(dir: &std::path::Path) -> (Engine, Arc<TestHost>) {
+    let host = Arc::new(TestHost::default());
+    let e = Engine::start(StartOptions { data_dir: dir.join("data"), launched_at_login: false }, host.clone()).unwrap();
+    (e, host)
+}
+
+fn step(action: Action) -> Step {
+    Step { id: String::new(), enabled: true, name: String::new(), action, condition: None, continue_on_error: false }
+}
+
+fn task(name: &str, triggers: Vec<Trigger>, steps: Vec<Step>) -> Task {
+    Task {
+        id: String::new(),
+        name: name.into(),
+        description: String::new(),
+        enabled: true,
+        triggers,
+        steps,
+        options: TaskOptions::default(),
+        approved_hash: None,
+        created_at: None,
+        updated_at: None,
+        last_run_at: None,
+        last_status: None,
+        next_run_at: None,
+        approved: false,
+    }
+}
+
+fn wait_for_run(e: &Engine, run_id: i64, timeout: Duration) -> Run {
+    let start = Instant::now();
+    loop {
+        let run = e.get_run(run_id).unwrap().unwrap();
+        if run.status != RunStatus::Running {
+            return run;
+        }
+        assert!(start.elapsed() < timeout, "run {run_id} did not finish in time");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn wait_until(timeout: Duration, mut f: impl FnMut() -> bool) -> bool {
+    let start = Instant::now();
+    while start.elapsed() < timeout {
+        if f() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    false
+}
+
+#[test]
+fn runs_file_and_command_actions_end_to_end() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (e, host) = engine(tmp.path());
+    let work = tmp.path().join("work");
+    let file = work.join("{{task}}.txt");
+    let copy_dir = tmp.path().join("copies");
+
+    #[cfg(windows)]
+    let cmd = step(Action::RunCommand {
+        command: "Write-Output \"hello from $env:COMPUTERNAME\"".into(),
+        shell: Shell::PowerShell,
+        working_dir: String::new(),
+        timeout_secs: 60,
+    });
+    #[cfg(not(windows))]
+    let cmd = step(Action::RunCommand { command: "echo hello".into(), shell: Shell::Sh, working_dir: String::new(), timeout_secs: 60 });
+
+    let t = task(
+        "E2E",
+        vec![],
+        vec![
+            step(Action::CreateFolder { path: work.to_string_lossy().into() }),
+            step(Action::CreateFile { path: file.to_string_lossy().into(), content: "made by {{task}}".into(), overwrite: false }),
+            step(Action::CopyPath {
+                source: work.join("*.txt").to_string_lossy().into(),
+                destination: copy_dir.to_string_lossy().into(),
+                overwrite: false,
+            }),
+            cmd,
+            step(Action::Notify { title: "Done {{task}}".into(), message: String::new() }),
+            step(Action::DeletePath { path: work.join("E2E.txt").to_string_lossy().into(), recursive: false, permanent: true, older_than_days: 0 }),
+        ],
+    );
+    let saved = e.save_task(t, true).unwrap();
+    assert!(saved.is_approved());
+
+    let run_id = e.run_now(&saved.id).unwrap().unwrap();
+    let run = wait_for_run(&e, run_id, Duration::from_secs(60));
+    let logs = e.run_logs(run_id).unwrap();
+    assert_eq!(run.status, RunStatus::Success, "logs: {logs:#?}");
+    assert_eq!(run.steps_ok, 6);
+
+    assert!(!work.join("E2E.txt").exists(), "file should be deleted");
+    assert_eq!(std::fs::read_to_string(copy_dir.join("E2E.txt")).unwrap(), "made by E2E");
+    assert!(logs.iter().any(|l| l.output.as_deref().is_some_and(|o| o.contains("hello"))), "{logs:#?}");
+    assert_eq!(host.notes.lock().unwrap()[0].0, "Done E2E");
+
+    let t = e.get_task(&saved.id).unwrap().unwrap();
+    assert_eq!(t.last_status, Some(RunStatus::Success));
+    e.shutdown();
+}
+
+#[test]
+fn unapproved_or_changed_tasks_do_not_run() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (e, _) = engine(tmp.path());
+    let saved = e.save_task(task("Unapproved", vec![], vec![step(Action::Wait { seconds: 0 })]), false).unwrap();
+    assert!(e.run_now(&saved.id).is_err());
+
+    let approved = e.approve_task(&saved.id).unwrap();
+    assert!(approved.is_approved());
+
+    // Changing an action without approving invalidates the approval.
+    let mut changed = approved.clone();
+    changed.steps[0].action = Action::Wait { seconds: 1 };
+    let changed = e.save_task(changed, false).unwrap();
+    assert!(!changed.is_approved());
+    assert!(e.run_now(&changed.id).is_err());
+
+    // Imports never carry approval and arrive disabled.
+    let export = e.export(None, false).unwrap();
+    assert!(export.tasks.iter().all(|t| t.approved_hash.is_none()));
+    assert_eq!(e.import(export).unwrap(), 1);
+    let imported = e.list_tasks().unwrap().into_iter().find(|t| t.id != saved.id).unwrap();
+    assert!(!imported.enabled && !imported.is_approved());
+    e.shutdown();
+}
+
+#[test]
+fn cancel_and_emergency_stop() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (e, _) = engine(tmp.path());
+    let saved = e.save_task(task("Long", vec![], vec![step(Action::Wait { seconds: 60 })]), true).unwrap();
+
+    let run_id = e.run_now(&saved.id).unwrap().unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    // Overlap guard: a second run is skipped while the first is in progress.
+    assert_eq!(e.run_now(&saved.id).unwrap(), None);
+    assert!(e.cancel_run(run_id));
+    assert_eq!(wait_for_run(&e, run_id, Duration::from_secs(5)).status, RunStatus::Cancelled);
+
+    let run_id = e.run_now(&saved.id).unwrap().unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(e.emergency_stop().unwrap(), 1);
+    assert_eq!(wait_for_run(&e, run_id, Duration::from_secs(5)).status, RunStatus::Cancelled);
+    assert!(e.settings().paused);
+    e.set_paused(false).unwrap();
+    e.shutdown();
+}
+
+#[cfg(windows)]
+#[test]
+fn cancelling_kills_long_running_command() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (e, _) = engine(tmp.path());
+    let t = task(
+        "Sleepy",
+        vec![],
+        vec![step(Action::RunCommand { command: "Start-Sleep -Seconds 60".into(), shell: Shell::PowerShell, working_dir: String::new(), timeout_secs: 0 })],
+    );
+    let saved = e.save_task(t, true).unwrap();
+    let run_id = e.run_now(&saved.id).unwrap().unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    let started = Instant::now();
+    e.cancel_run(run_id);
+    assert_eq!(wait_for_run(&e, run_id, Duration::from_secs(10)).status, RunStatus::Cancelled);
+    assert!(started.elapsed() < Duration::from_secs(10));
+    e.shutdown();
+}
+
+#[test]
+fn failures_retries_conditions_and_protection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (e, _) = engine(tmp.path());
+    let missing = tmp.path().join("does-not-exist.txt");
+
+    let mut skip = step(Action::CreateFile { path: tmp.path().join("skipped.txt").to_string_lossy().into(), content: String::new(), overwrite: false });
+    skip.condition = Some(Condition { check: Check::PathExists { path: missing.to_string_lossy().into() }, negate: false });
+
+    let mut soft = step(Action::RenamePath { path: missing.to_string_lossy().into(), new_name: "x.txt".into() });
+    soft.continue_on_error = true;
+
+    let mut t = task(
+        "Mixed",
+        vec![],
+        vec![
+            skip,
+            soft,
+            step(Action::DeletePath { path: std::env::var("SystemRoot").unwrap_or("/etc".into()), recursive: true, permanent: true, older_than_days: 0 }),
+        ],
+    );
+    t.options.retry_count = 1;
+    t.options.retry_delay_secs = 1;
+    let saved = e.save_task(t, true).unwrap();
+    let run_id = e.run_now(&saved.id).unwrap().unwrap();
+    let run = wait_for_run(&e, run_id, Duration::from_secs(30));
+    let logs = e.run_logs(run_id).unwrap();
+
+    assert_eq!(run.status, RunStatus::Failed, "{logs:#?}");
+    assert!(!tmp.path().join("skipped.txt").exists());
+    assert!(logs.iter().any(|l| l.message.starts_with("Skipped: condition not met")));
+    assert!(logs.iter().any(|l| l.message.contains("Attempt 1/2 failed")), "{logs:#?}");
+    assert!(logs.iter().any(|l| l.message.contains("(continuing)")));
+    assert!(run.error.unwrap().contains("protected"), "system folder must be refused");
+    e.shutdown();
+}
+
+#[test]
+fn nested_workflows_and_loop_detection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (e, _) = engine(tmp.path());
+    let out = tmp.path().join("nested.txt");
+    let child = e
+        .save_task(
+            task("Child", vec![], vec![step(Action::CreateFile { path: out.to_string_lossy().into(), content: "{{task}}".into(), overwrite: true })]),
+            true,
+        )
+        .unwrap();
+    let parent = e.save_task(task("Parent", vec![], vec![step(Action::RunTask { task_id: child.id.clone() })]), true).unwrap();
+    let run = wait_for_run(&e, e.run_now(&parent.id).unwrap().unwrap(), Duration::from_secs(10));
+    assert_eq!(run.status, RunStatus::Success);
+    assert!(out.exists());
+
+    // Make the child call the parent → loop.
+    let mut looped = e.get_task(&child.id).unwrap().unwrap();
+    looped.steps = vec![step(Action::RunTask { task_id: parent.id.clone() })];
+    e.save_task(looped, true).unwrap();
+    let run = wait_for_run(&e, e.run_now(&parent.id).unwrap().unwrap(), Duration::from_secs(10));
+    assert_eq!(run.status, RunStatus::Failed);
+    assert!(run.error.unwrap().contains("loop"));
+    e.shutdown();
+}
+
+#[test]
+fn scheduler_fires_due_task_and_advances_next_run() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (e, _) = engine(tmp.path());
+    let marker = tmp.path().join("scheduled.txt");
+    // Fire 2 seconds from now (avoid a minute rollover making `at` land in the past).
+    let at = (Local::now() + chrono::Duration::seconds(2)).naive_local().with_nanosecond(0).unwrap();
+    let t = task(
+        "Soon",
+        vec![Trigger::Once { at }],
+        vec![step(Action::CreateFile { path: marker.to_string_lossy().into(), content: "tick".into(), overwrite: true })],
+    );
+    let saved = e.save_task(t, true).unwrap();
+    assert!(saved.next_run_at.is_some());
+    assert!(wait_until(Duration::from_secs(15), || marker.exists()), "scheduled run did not happen");
+    assert!(wait_until(Duration::from_secs(5), || {
+        let t = e.get_task(&saved.id).unwrap().unwrap();
+        t.next_run_at.is_none() && t.last_status == Some(RunStatus::Success)
+    }));
+    let (runs, _) = e.list_runs(&RunFilter::default()).unwrap();
+    assert_eq!(runs.len(), 1, "a one-time task must run exactly once");
+    assert_eq!(runs[0].source, "schedule");
+    e.shutdown();
+}
+
+#[test]
+fn folder_trigger_fires_with_file_variable() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (e, _) = engine(tmp.path());
+    let inbox = tmp.path().join("inbox");
+    let outbox = tmp.path().join("outbox");
+    std::fs::create_dir_all(&inbox).unwrap();
+    std::fs::create_dir_all(&outbox).unwrap();
+    let t = task(
+        "Sort PDFs",
+        vec![Trigger::FileChanged { path: inbox.to_string_lossy().into(), recursive: false, pattern: "*.pdf".into(), event: FileEventKind::Created }],
+        vec![step(Action::MovePath { source: "{{file}}".into(), destination: format!("{}{}", outbox.to_string_lossy(), std::path::MAIN_SEPARATOR), overwrite: false })],
+    );
+    e.save_task(t, true).unwrap();
+    std::thread::sleep(Duration::from_millis(800)); // let the watcher attach
+    std::fs::write(inbox.join("ignored.txt"), "x").unwrap();
+    std::fs::write(inbox.join("report.pdf"), "pdf").unwrap();
+    assert!(wait_until(Duration::from_secs(15), || outbox.join("report.pdf").exists()), "file trigger did not move the file");
+    assert!(inbox.join("ignored.txt").exists());
+    e.shutdown();
+}
+
+#[cfg(windows)]
+#[test]
+fn secrets_reach_commands_and_are_redacted() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (e, _) = engine(tmp.path());
+    let name = format!("ZZ_TEST_{}", std::process::id());
+    scheduler_core::secrets::set(e.db(), &name, "hunter2-secret").unwrap();
+    let t = task(
+        "Secret",
+        vec![],
+        vec![step(Action::RunCommand {
+            command: format!("Write-Output \"len=$($env:SECRET_{name}.Length) val=$env:SECRET_{name}\""),
+            shell: Shell::PowerShell,
+            working_dir: String::new(),
+            timeout_secs: 60,
+        })],
+    );
+    let saved = e.save_task(t, true).unwrap();
+    let run = wait_for_run(&e, e.run_now(&saved.id).unwrap().unwrap(), Duration::from_secs(60));
+    let logs = e.run_logs(run.id).unwrap();
+    scheduler_core::secrets::delete(e.db(), &name).unwrap();
+    assert_eq!(run.status, RunStatus::Success, "{logs:#?}");
+    let out = logs.iter().find_map(|l| l.output.clone()).unwrap();
+    assert!(out.contains("len=14"), "secret not passed: {out}");
+    assert!(!out.contains("hunter2-secret"), "secret leaked into log: {out}");
+    assert!(scheduler_core::secrets::list(e.db()).is_empty());
+    e.shutdown();
+}
+
+#[test]
+fn system_action_json_shape_and_validation() {
+    let a: Action = serde_json::from_str(r#"{"type":"system","op":{"kind":"shutdown","delaySecs":120,"force":false}}"#).unwrap();
+    assert_eq!(a, Action::System { op: SystemOp::Shutdown { delay_secs: 120, force: false } });
+    let lock: Action = serde_json::from_str(r#"{"type":"system","op":{"kind":"lockScreen"}}"#).unwrap();
+    assert_eq!(lock.permission(), PermissionKind::System);
+    assert!(scheduler_core::safety::validate_action(&Action::System { op: SystemOp::SetVolume { percent: 101 } }).is_err());
+    assert!(scheduler_core::safety::validate_action(&Action::System { op: SystemOp::WifiConnect { profile: "Home\" & calc".into() } }).is_err());
+    assert!(scheduler_core::safety::validate_action(&Action::System { op: SystemOp::KeepAwake { minutes: 0 } }).is_err());
+}
+
+#[cfg(windows)]
+#[test]
+fn harmless_system_actions_run_as_quick_actions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (e, _) = engine(tmp.path());
+    let shots = tmp.path().join("shots");
+
+    for op in [
+        SystemOp::CancelShutdown,
+        SystemOp::ClearTempFiles { older_than_days: 36_500 }, // nothing is that old: deletes nothing
+        SystemOp::Screenshot { folder: shots.to_string_lossy().into() },
+    ] {
+        let label = format!("{op:?}");
+        let run = wait_for_run(&e, e.run_quick(Action::System { op }).unwrap().unwrap(), Duration::from_secs(60));
+        let logs = e.run_logs(run.id).unwrap();
+        assert_eq!(run.status, RunStatus::Success, "{label}: {logs:#?}");
+        assert!(run.task_name.starts_with("Quick action:"));
+    }
+    let png = std::fs::read_dir(&shots).unwrap().flatten().next().expect("screenshot written").path();
+    assert!(std::fs::metadata(&png).unwrap().len() > 1000, "screenshot looks empty");
+
+    // Turning the permission off blocks system actions with a clear message.
+    let mut s = e.settings();
+    s.permissions.system = false;
+    e.save_settings(s).unwrap();
+    let run = wait_for_run(&e, e.run_quick(Action::System { op: SystemOp::CancelShutdown }).unwrap().unwrap(), Duration::from_secs(10));
+    assert_eq!(run.status, RunStatus::Failed);
+    assert!(run.error.unwrap().contains("Power, sound, display and network"));
+    e.shutdown();
+}
+
+#[cfg(windows)]
+#[test]
+fn volume_roundtrip_through_core_audio() {
+    // Sets the volume to its current value, so nothing audible changes.
+    let Ok(before) = scheduler_core::system_actions::volume_percent() else {
+        eprintln!("no audio endpoint on this machine; skipping");
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (e, _) = engine(tmp.path());
+    let run = wait_for_run(&e, e.run_quick(Action::System { op: SystemOp::SetVolume { percent: before } }).unwrap().unwrap(), Duration::from_secs(20));
+    assert_eq!(run.status, RunStatus::Success, "{:?}", e.run_logs(run.id).unwrap());
+    assert_eq!(scheduler_core::system_actions::volume_percent().unwrap(), before);
+    e.shutdown();
+}

@@ -1,0 +1,278 @@
+//! Safety rails: action approval, protected paths, input validation.
+
+use std::path::{Component, Path, PathBuf};
+
+use sha2::{Digest, Sha256};
+
+use crate::model::{Action, Step, Task};
+
+/// Fingerprint of exactly what a task executes. The engine refuses to run a task
+/// whose current steps don't match the fingerprint the user approved in the UI,
+/// so imported, restored or externally modified tasks can't run unreviewed.
+pub fn approval_hash(steps: &[Step]) -> String {
+    // Hash only the executable content (actions, conditions, flags), not cosmetic ids.
+    let canonical: Vec<_> = steps
+        .iter()
+        .map(|s| serde_json::json!({
+            "enabled": s.enabled,
+            "action": s.action,
+            "condition": s.condition,
+            "continueOnError": s.continue_on_error,
+        }))
+        .collect();
+    let bytes = serde_json::to_vec(&canonical).unwrap_or_default();
+    hex::encode(Sha256::digest(&bytes))
+}
+
+/// Lexically normalize a path (resolve `.` and `..`) without touching the disk.
+pub fn normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+fn lower(p: &Path) -> String {
+    let s = p.to_string_lossy().replace('\\', "/");
+    let s = s.trim_end_matches('/').to_string();
+    if cfg!(windows) { s.to_lowercase() } else { s }
+}
+
+/// Directories that automations must never delete, move or overwrite — either the
+/// directory itself or anything inside it.
+fn protected_trees() -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    #[cfg(windows)]
+    {
+        for var in ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData"] {
+            if let Ok(p) = std::env::var(var) {
+                v.push(PathBuf::from(p));
+            }
+        }
+        v.push(PathBuf::from(r"C:\Windows"));
+        v.push(PathBuf::from(r"C:\Program Files"));
+        v.push(PathBuf::from(r"C:\Program Files (x86)"));
+    }
+    #[cfg(not(windows))]
+    {
+        for p in ["/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/proc", "/sbin", "/sys", "/usr", "/var", "/System", "/Library", "/Applications"] {
+            v.push(PathBuf::from(p));
+        }
+    }
+    v
+}
+
+/// Directories that may contain automation targets but must not be removed themselves.
+fn protected_exact() -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    if let Some(home) = home_dir() {
+        for sub in ["", "Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos", "AppData", "AppData/Roaming", "AppData/Local", ".ssh", ".config"] {
+            v.push(if sub.is_empty() { home.clone() } else { home.join(sub) });
+        }
+        if let Some(parent) = home.parent() {
+            v.push(parent.to_path_buf()); // C:\Users or /home
+        }
+    }
+    v
+}
+
+pub fn home_dir() -> Option<PathBuf> {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
+}
+
+/// Returns an error message when `path` must not be deleted/moved/overwritten.
+pub fn check_destructive_target(path: &Path, app_data: &Path) -> Result<(), String> {
+    if !path.is_absolute() {
+        return Err(format!("\"{}\" is not an absolute path", path.display()));
+    }
+    let norm = normalize(path);
+    let p = lower(&norm);
+
+    // Drive roots / filesystem root.
+    if norm.parent().is_none() || p.len() <= 3 {
+        return Err(format!("Refusing to modify drive root {}", norm.display()));
+    }
+    for tree in protected_trees() {
+        let t = lower(&tree);
+        if !t.is_empty() && (p == t || p.starts_with(&format!("{t}/"))) {
+            return Err(format!("{} is inside protected system folder {}", norm.display(), tree.display()));
+        }
+    }
+    for exact in protected_exact() {
+        if p == lower(&exact) {
+            return Err(format!("Refusing to delete or move protected folder {}", norm.display()));
+        }
+    }
+    let data = lower(app_data);
+    if p == data || p.starts_with(&format!("{data}/")) || data.starts_with(&format!("{p}/")) {
+        return Err("Refusing to modify Smart Scheduler's own data folder".into());
+    }
+    Ok(())
+}
+
+/// Validate a service name so it can be passed to the service manager safely.
+pub fn valid_service_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 256
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '$' | ' '))
+}
+
+/// Validate a process name (no paths, no shell metacharacters).
+pub fn valid_process_name(name: &str) -> bool {
+    let n = name.trim();
+    !n.is_empty() && n.len() <= 260 && !n.contains(['/', '\\', '"', '\'', '&', '|', '<', '>', ';', '*', '?'])
+}
+
+/// Wi-Fi profile names are passed to netsh inside quotes.
+pub fn valid_wifi_profile(name: &str) -> bool {
+    let n = name.trim();
+    !n.is_empty() && n.len() <= 256 && !n.chars().any(|c| c == '"' || c == '%' || c.is_control())
+}
+
+pub const ALLOWED_URL_SCHEMES: [&str; 4] = ["http", "https", "mailto", "ftp"];
+
+/// Static validation of a task before it is saved.
+pub fn validate_task(task: &Task) -> Result<(), String> {
+    if task.name.trim().is_empty() {
+        return Err("Task name is required".into());
+    }
+    if task.name.len() > 200 {
+        return Err("Task name is too long".into());
+    }
+    for (i, trigger) in task.triggers.iter().enumerate() {
+        crate::schedule::validate(trigger).map_err(|e| format!("Trigger {}: {e}", i + 1))?;
+    }
+    for (i, step) in task.steps.iter().enumerate() {
+        validate_action(&step.action).map_err(|e| format!("Step {}: {e}", i + 1))?;
+        if let Some(cond) = &step.condition {
+            if let crate::model::Check::ProcessRunning { process } = &cond.check {
+                if !valid_process_name(process) {
+                    return Err(format!("Step {}: invalid process name in condition", i + 1));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn require(value: &str, what: &str) -> Result<(), String> {
+    if value.trim().is_empty() { Err(format!("{what} is required")) } else { Ok(()) }
+}
+
+pub fn validate_action(action: &Action) -> Result<(), String> {
+    match action {
+        Action::OpenApp { path, .. } => require(path, "Application"),
+        Action::CloseApp { process, .. } => {
+            if valid_process_name(process) { Ok(()) } else { Err("Enter a valid process name, e.g. notepad.exe".into()) }
+        }
+        Action::OpenUrl { url } => {
+            let parsed = url::Url::parse(url).map_err(|_| "Enter a full URL, e.g. https://example.com".to_string())?;
+            if ALLOWED_URL_SCHEMES.contains(&parsed.scheme()) {
+                Ok(())
+            } else {
+                Err(format!("URLs must use http, https, mailto or ftp (got {}:)", parsed.scheme()))
+            }
+        }
+        Action::RunCommand { command, .. } => require(command, "Command"),
+        Action::RunScript { path, .. } => require(path, "Script path"),
+        Action::CreateFile { path, .. } | Action::CreateFolder { path } => require(path, "Path"),
+        Action::CopyPath { source, destination, .. } | Action::MovePath { source, destination, .. } => {
+            require(source, "Source")?;
+            require(destination, "Destination")
+        }
+        Action::RenamePath { path, new_name } => {
+            require(path, "Path")?;
+            require(new_name, "New name")?;
+            if new_name.contains(['/', '\\']) || new_name == ".." || new_name == "." {
+                Err("New name must be a plain file name".into())
+            } else {
+                Ok(())
+            }
+        }
+        Action::DeletePath { path, .. } => require(path, "Path"),
+        Action::Notify { title, .. } => require(title, "Title"),
+        Action::PlaySound { .. } | Action::Wait { .. } => Ok(()),
+        Action::RunTask { task_id } => require(task_id, "Task"),
+        Action::Service { name, .. } => {
+            if valid_service_name(name) { Ok(()) } else { Err("Invalid service name".into()) }
+        }
+        Action::System { op } => validate_system(op),
+    }
+}
+
+fn validate_system(op: &crate::model::SystemOp) -> Result<(), String> {
+    use crate::model::SystemOp::*;
+    match op {
+        Shutdown { delay_secs, .. } | Restart { delay_secs, .. } if *delay_secs > 86_400 => Err("Delay can be at most 24 hours".into()),
+        KeepAwake { minutes } if *minutes == 0 || *minutes > 24 * 60 => Err("Keep awake for 1 to 1440 minutes".into()),
+        SetVolume { percent } if *percent > 100 => Err("Volume must be 0-100%".into()),
+        Speak { text } | CopyText { text } => require(text, "Text"),
+        SetWallpaper { path } => require(path, "Image"),
+        Screenshot { folder } => require(folder, "Folder"),
+        OpenFolder { path } => require(path, "Folder"),
+        WifiConnect { profile } => {
+            if valid_wifi_profile(profile) { Ok(()) } else { Err("Enter the Wi-Fi profile name (no quotes)".into()) }
+        }
+        _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Action, Step};
+
+    fn step(action: Action) -> Step {
+        Step { id: "a".into(), enabled: true, name: String::new(), action, condition: None, continue_on_error: false }
+    }
+
+    #[test]
+    fn hash_ignores_ids_but_not_content() {
+        let a = vec![step(Action::Wait { seconds: 1 })];
+        let mut b = a.clone();
+        b[0].id = "different".into();
+        b[0].name = "renamed".into();
+        assert_eq!(approval_hash(&a), approval_hash(&b));
+        b[0].action = Action::Wait { seconds: 2 };
+        assert_ne!(approval_hash(&a), approval_hash(&b));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn protects_system_and_roots() {
+        let data = Path::new(r"C:\Users\x\AppData\Roaming\SmartScheduler");
+        assert!(check_destructive_target(Path::new(r"C:\"), data).is_err());
+        assert!(check_destructive_target(Path::new(r"C:\Windows\System32\drivers"), data).is_err());
+        assert!(check_destructive_target(Path::new(r"C:\temp\..\Windows"), data).is_err());
+        assert!(check_destructive_target(Path::new(r"C:\Program Files\App"), data).is_err());
+        assert!(check_destructive_target(Path::new(r"relative\path"), data).is_err());
+        assert!(check_destructive_target(data, data).is_err());
+        assert!(check_destructive_target(Path::new(r"C:\temp\old-logs"), data).is_ok());
+        let home = home_dir().unwrap();
+        assert!(check_destructive_target(&home, data).is_err());
+        assert!(check_destructive_target(&home.join("Downloads"), data).is_err());
+        assert!(check_destructive_target(&home.join("Downloads").join("file.zip"), data).is_ok());
+    }
+
+    #[test]
+    fn url_scheme_allowlist() {
+        assert!(validate_action(&Action::OpenUrl { url: "https://example.com".into() }).is_ok());
+        assert!(validate_action(&Action::OpenUrl { url: "file:///C:/Windows".into() }).is_err());
+        assert!(validate_action(&Action::OpenUrl { url: "javascript:alert(1)".into() }).is_err());
+    }
+
+    #[test]
+    fn service_and_process_names() {
+        assert!(valid_service_name("Spooler"));
+        assert!(!valid_service_name("x'; rm -rf /"));
+        assert!(valid_process_name("chrome.exe"));
+        assert!(!valid_process_name("a & b"));
+    }
+}
