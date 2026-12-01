@@ -204,7 +204,35 @@ pub fn validate_action(action: &Action) -> Result<(), String> {
             if valid_service_name(name) { Ok(()) } else { Err("Invalid service name".into()) }
         }
         Action::System { op } => validate_system(op),
+        Action::HttpRequest { url, headers, timeout_secs, .. } => {
+            require(url, "Address")?;
+            // Addresses built from variables are checked when the step runs.
+            if !url.trim_start().starts_with("{{") {
+                let parsed = url::Url::parse(url.trim()).map_err(|_| "Enter a full address, e.g. https://api.example.com/items".to_string())?;
+                if !matches!(parsed.scheme(), "http" | "https") {
+                    return Err("Only http and https addresses can be requested".into());
+                }
+            }
+            if let Some(bad) = headers.lines().map(str::trim).find(|l| !l.is_empty() && !l.contains(':')) {
+                return Err(format!("Header lines must look like \"Name: value\" (got \"{bad}\")"));
+            }
+            if *timeout_secs == 0 || *timeout_secs > 3600 {
+                return Err("Timeout must be 1-3600 seconds".into());
+            }
+            Ok(())
+        }
     }
+}
+
+/// Basic shape check for a global shortcut such as `Ctrl+Alt+K`; the desktop
+/// shell reports shortcuts the OS rejects.
+pub fn valid_accelerator(acc: &str) -> bool {
+    let parts: Vec<&str> = acc.split('+').map(str::trim).collect();
+    let modifiers = ["ctrl", "control", "alt", "shift", "super", "cmd", "command", "commandorcontrol", "cmdorctrl", "option", "win", "meta"];
+    parts.len() >= 2
+        && parts.iter().all(|p| !p.is_empty())
+        && parts[..parts.len() - 1].iter().all(|p| modifiers.contains(&p.to_lowercase().as_str()))
+        && !modifiers.contains(&parts[parts.len() - 1].to_lowercase().as_str())
 }
 
 fn validate_system(op: &crate::model::SystemOp) -> Result<(), String> {

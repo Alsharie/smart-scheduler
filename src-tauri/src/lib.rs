@@ -21,6 +21,7 @@ pub const AUTOSTART_ARG: &str = "--autostart";
 pub struct AppState {
     pub engine: Engine,
     hinted_tray: AtomicBool,
+    shortcut_signature: std::sync::Mutex<String>,
 }
 
 struct TauriHost {
@@ -40,6 +41,9 @@ impl Host for TauriHost {
 
     fn changed(&self, what: Change) {
         let _ = self.app.emit("engine-changed", what);
+        if what == Change::Tasks {
+            let _ = sync_shortcuts(&self.app, None);
+        }
         if matches!(what, Change::Settings | Change::Engine) {
             tray::refresh(&self.app);
         }
@@ -55,20 +59,72 @@ pub fn show_main_window(app: &AppHandle) {
 }
 
 /// Register (or clear) the global emergency-stop hotkey.
-pub fn apply_hotkey(app: &AppHandle, accelerator: &str) -> Result<(), String> {
+/// Register the emergency-stop shortcut plus every task's hotkey trigger.
+/// `emergency` overrides the saved setting (used to try a new shortcut).
+/// Re-registers only when the set of shortcuts changed. Returns an error only
+/// when the emergency shortcut itself can't be registered.
+pub fn sync_shortcuts(app: &AppHandle, emergency: Option<&str>) -> Result<(), String> {
+    let Some(state) = app.try_state::<AppState>() else { return Ok(()) };
+    let emergency = emergency.map(str::to_string).unwrap_or_else(|| state.engine.settings().emergency_hotkey);
+    let emergency = emergency.trim().to_string();
+    let bindings = state.engine.hotkey_bindings();
+    let signature = format!("{emergency}|{bindings:?}");
+    {
+        let mut last = state.shortcut_signature.lock().unwrap_or_else(|e| e.into_inner());
+        if *last == signature {
+            return Ok(());
+        }
+        *last = signature;
+    }
+
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
-    if accelerator.trim().is_empty() {
-        return Ok(());
-    }
-    gs.on_shortcut(accelerator.trim(), |app, _shortcut, event| {
-        if event.state() == ShortcutState::Pressed {
-            if let Some(state) = app.try_state::<AppState>() {
-                let _ = state.engine.emergency_stop();
+    let mut result = Ok(());
+    if !emergency.is_empty() {
+        if let Err(e) = gs.on_shortcut(emergency.as_str(), |app, _shortcut, event| {
+            if event.state() == ShortcutState::Pressed {
+                if let Some(state) = app.try_state::<AppState>() {
+                    let _ = state.engine.emergency_stop();
+                }
             }
+        }) {
+            result = Err(format!("Could not register hotkey \"{emergency}\": {e}"));
+            // Force a retry on the next sync.
+            state.shortcut_signature.lock().unwrap_or_else(|e| e.into_inner()).clear();
         }
-    })
-    .map_err(|e| format!("Could not register hotkey \"{accelerator}\": {e}"))
+    }
+
+    // Several tasks may share one shortcut: register it once, fire them all.
+    let mut groups: std::collections::BTreeMap<String, (String, Vec<(String, usize)>)> = Default::default();
+    for (acc, task_id, idx) in bindings {
+        groups.entry(acc.to_lowercase()).or_insert_with(|| (acc.clone(), Vec::new())).1.push((task_id, idx));
+    }
+    for (key, (acc, targets)) in groups {
+        if key == emergency.to_lowercase() {
+            for (t, i) in &targets {
+                state.engine.set_hotkey_status(t, *i, false, "Same shortcut as Emergency stop; choose another".into());
+            }
+            continue;
+        }
+        let fire = targets.clone();
+        let registered = gs.on_shortcut(acc.as_str(), move |app, _shortcut, event| {
+            if event.state() == ShortcutState::Pressed {
+                if let Some(state) = app.try_state::<AppState>() {
+                    for (t, i) in &fire {
+                        state.engine.fire_hotkey(t, *i);
+                    }
+                }
+            }
+        });
+        let (ok, detail) = match registered {
+            Ok(()) => (true, format!("Listening for {acc}")),
+            Err(e) => (false, format!("Couldn't register {acc}: {e}. Another app may be using it.")),
+        };
+        for (t, i) in &targets {
+            state.engine.set_hotkey_status(t, *i, ok, detail.clone());
+        }
+    }
+    result
 }
 
 /// Keep the OS "launch at sign-in" entry in sync with settings.
@@ -108,10 +164,10 @@ pub fn run() {
             let engine = Engine::start(StartOptions { data_dir, launched_at_login }, host)
                 .map_err(|e| format!("Failed to start the scheduler: {e:#}"))?;
             let settings = engine.settings();
-            app.manage(AppState { engine, hinted_tray: AtomicBool::new(false) });
+            app.manage(AppState { engine, hinted_tray: AtomicBool::new(false), shortcut_signature: Default::default() });
 
             tray::create(&handle)?;
-            if let Err(e) = apply_hotkey(&handle, &settings.emergency_hotkey) {
+            if let Err(e) = sync_shortcuts(&handle, None) {
                 log::warn!("{e}");
             }
             if let Err(e) = apply_autostart(&handle, settings.launch_at_login) {

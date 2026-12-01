@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::engine::Inner;
 use crate::model::*;
-use crate::vars::{expand, RunContext};
+use crate::vars::{expand, RunContext, StepVars};
 
 const MAX_OUTPUT: usize = 32 * 1024;
 const MAX_NESTING: usize = 5;
@@ -20,25 +20,39 @@ const MAX_NESTING: usize = 5;
 pub struct ActionOutput {
     pub message: String,
     pub output: Option<String>,
+    /// The step's result for later steps (`{{stepN.output}}`); defaults to `message`.
+    pub value: Option<String>,
+    pub status: Option<u16>,
+    pub exit_code: Option<i32>,
 }
 
 impl ActionOutput {
     fn msg(m: impl Into<String>) -> Self {
-        Self { message: m.into(), output: None }
+        Self { message: m.into(), ..Default::default() }
     }
 }
 
 #[derive(Debug)]
+#[derive(Default)]
 pub struct ActionFailure {
     pub message: String,
     pub output: Option<String>,
     pub cancelled: bool,
+    pub value: Option<String>,
+    pub status: Option<u16>,
+    pub exit_code: Option<i32>,
+}
+
+impl ActionFailure {
+    fn cancelled() -> Self {
+        Self { message: "Cancelled".into(), cancelled: true, ..Default::default() }
+    }
 }
 
 impl<E: Into<anyhow::Error>> From<E> for ActionFailure {
     fn from(e: E) -> Self {
         let e: anyhow::Error = e.into();
-        Self { message: format!("{e:#}"), output: None, cancelled: false }
+        Self { message: format!("{e:#}"), ..Default::default() }
     }
 }
 
@@ -66,6 +80,14 @@ impl Exec<'_> {
         if let Err(e) = self.inner.db.add_log(self.run_id, level, idx, name, msg, output, dur) {
             log::error!("failed to write run log: {e:#}");
         }
+    }
+
+    /// Make a step's result available to later steps.
+    fn record(&mut self, idx: Option<usize>, vars: StepVars) {
+        if let Some(i) = idx {
+            self.ctx.steps.insert(i + 1, vars.clone());
+        }
+        self.ctx.prev = Some(vars);
     }
 
     fn set_current_step(&self, name: Option<String>) {
@@ -105,8 +127,7 @@ impl Exec<'_> {
                     Err((
                         ActionFailure {
                             message: format!("Blocked: \"{}\" permission is turned off in Settings → Permissions", permission_label(kind)),
-                            output: None,
-                            cancelled: false,
+                            ..Default::default()
                         },
                         0,
                     ))
@@ -117,10 +138,19 @@ impl Exec<'_> {
                 match result {
                     Ok((o, ms)) => {
                         self.log(LogLevel::Success, idx, Some(&name), &o.message, o.output.as_deref(), Some(ms));
+                        let vars = StepVars { output: o.value.unwrap_or(o.message), status: o.status, exit_code: o.exit_code, ok: true };
+                        self.record(idx, vars);
                         out.ok += 1;
                         prev_ok = true;
                     }
                     Err((f, ms)) => {
+                        let vars = StepVars {
+                            output: f.value.clone().or_else(|| f.output.clone()).unwrap_or_else(|| f.message.clone()),
+                            status: f.status,
+                            exit_code: f.exit_code,
+                            ok: false,
+                        };
+                        self.record(idx, vars);
                         if f.cancelled || self.cancel.is_cancelled() {
                             self.log(LogLevel::Warning, idx, Some(&name), "Cancelled", f.output.as_deref(), Some(ms));
                             out.cancelled = true;
@@ -164,7 +194,7 @@ impl Exec<'_> {
                         Some(ms),
                     );
                     if !sleep_or_cancel(&self.cancel, Duration::from_secs(delay as u64)).await {
-                        return Err((ActionFailure { message: "Cancelled".into(), output: None, cancelled: true }, ms));
+                        return Err((ActionFailure::cancelled(), ms));
                     }
                     attempt += 1;
                 }
@@ -210,14 +240,19 @@ impl Exec<'_> {
                 Ok(ActionOutput::msg(format!("Opened {parsed}")))
             }
             Action::RunCommand { command, shell, working_dir, timeout_secs } => {
-                let cmd = crate::platform::shell_command(*shell, &self.text(command))?;
+                // Dynamic values reach the shell as environment variables, never as code.
+                let (text, var_env) = crate::vars::expand_for_shell(command, &self.ctx, *shell);
+                let mut cmd = crate::platform::shell_command(*shell, &text)?;
+                for (k, v) in var_env {
+                    cmd.env(k, v);
+                }
                 let label = format!("{} command", crate::platform::shell_label(*shell));
                 self.run_process(cmd, working_dir, *timeout_secs, &label).await
             }
             Action::RunScript { path, args, interpreter, working_dir, timeout_secs } => {
                 let p = self.path(path)?;
                 let bypass = self.inner.settings().permissions.powershell_bypass;
-                let cmd = crate::platform::script_command(*interpreter, &p.to_string_lossy(), &self.text(args), bypass)?;
+                let cmd = crate::platform::script_command(*interpreter, &p.to_string_lossy(), &crate::vars::expand_static(args, &self.ctx), bypass)?;
                 let wd = if working_dir.trim().is_empty() {
                     p.parent().map(|d| d.to_string_lossy().to_string()).unwrap_or_default()
                 } else {
@@ -293,18 +328,100 @@ impl Exec<'_> {
                 let op = self.resolve_system(op)?;
                 match crate::system_actions::run(&op, self.cancel.clone()).await {
                     Ok(msg) => Ok(ActionOutput::msg(msg)),
-                    Err(_) if self.cancel.is_cancelled() => Err(ActionFailure { message: "Cancelled".into(), output: None, cancelled: true }),
+                    Err(_) if self.cancel.is_cancelled() => Err(ActionFailure::cancelled()),
                     Err(e) => Err(e.into()),
                 }
+            }
+            Action::HttpRequest { method, url, headers, body, timeout_secs, fail_on_error_status, save_to } => {
+                self.http_request(*method, url, headers, body, *timeout_secs, *fail_on_error_status, save_to).await
             }
             Action::Wait { seconds } => {
                 if sleep_or_cancel(&self.cancel, Duration::from_secs(*seconds as u64)).await {
                     Ok(ActionOutput::msg(format!("Waited {seconds}s")))
                 } else {
-                    Err(ActionFailure { message: "Cancelled".into(), output: None, cancelled: true })
+                    Err(ActionFailure::cancelled())
                 }
             }
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn http_request(
+        &self,
+        method: HttpMethod,
+        url: &str,
+        headers: &str,
+        body: &str,
+        timeout_secs: u32,
+        fail_on_error_status: bool,
+        save_to: &str,
+    ) -> ActionResult {
+        let secrets = crate::secrets::all(&self.inner.db);
+        let secret_values: Vec<(String, String)> = secrets.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let x = |s: &str| crate::vars::expand_with_secrets(s, &self.ctx, &secrets);
+
+        let url_text = x(url.trim());
+        let parsed = url::Url::parse(&url_text).map_err(|_| anyhow!("Invalid URL: {}", redact(&url_text, &secret_values)))?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err(anyhow!("Only http and https addresses can be requested").into());
+        }
+        let shown_url = redact(parsed.as_str(), &secret_values);
+
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(timeout_secs.clamp(1, 3600) as u64))
+            .user_agent(concat!("SmartScheduler/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .context("creating HTTP client")?;
+        let m = reqwest::Method::from_bytes(method.as_str().as_bytes()).expect("valid method");
+        let mut req = client.request(m, parsed);
+        let mut has_content_type = false;
+        for line in headers.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            let (name, value) = line
+                .split_once(':')
+                .ok_or_else(|| anyhow!("Header lines must look like \"Name: value\" (got \"{line}\")"))?;
+            has_content_type |= name.trim().eq_ignore_ascii_case("content-type");
+            req = req.header(name.trim(), x(value.trim()));
+        }
+        let body_text = x(body);
+        if !body_text.is_empty() && !matches!(method, HttpMethod::Get | HttpMethod::Head) {
+            let t = body_text.trim_start();
+            if !has_content_type && (t.starts_with('{') || t.starts_with('[')) {
+                req = req.header("Content-Type", "application/json");
+            }
+            req = req.body(body_text);
+        }
+
+        let started = Instant::now();
+        let resp = tokio::select! {
+            r = req.send() => r.map_err(|e| anyhow!("{} {shown_url} failed: {}", method.as_str(), describe_http_error(&e)))?,
+            _ = self.cancel.cancelled() => return Err(ActionFailure::cancelled()),
+        };
+        let status = resp.status();
+        let bytes = tokio::select! {
+            b = resp.bytes() => b.context("reading the response")?,
+            _ = self.cancel.cancelled() => return Err(ActionFailure::cancelled()),
+        };
+        let ms = started.elapsed().as_millis();
+
+        if !save_to.trim().is_empty() {
+            let p = self.path(save_to)?;
+            if p.exists() {
+                self.check_target(&p)?;
+            }
+            if let Some(parent) = p.parent() {
+                tokio::fs::create_dir_all(parent).await?;
+            }
+            tokio::fs::write(&p, &bytes).await.with_context(|| format!("saving the response to {}", p.display()))?;
+        }
+
+        let text = redact(&String::from_utf8_lossy(&bytes[..bytes.len().min(1024 * 1024)]), &secret_values);
+        let size = if bytes.len() < 1024 { format!("{} B", bytes.len()) } else { format!("{:.1} KB", bytes.len() as f64 / 1024.0) };
+        let summary = format!("{} {shown_url} -> {} ({ms} ms, {size})", method.as_str(), status);
+        let shown = if text.trim().is_empty() { None } else { Some(truncate(&text, MAX_OUTPUT)) };
+        if fail_on_error_status && (status.is_client_error() || status.is_server_error()) {
+            return Err(ActionFailure { message: summary, output: shown, value: Some(text), status: Some(status.as_u16()), ..Default::default() });
+        }
+        Ok(ActionOutput { message: summary, output: shown, value: Some(text), status: Some(status.as_u16()), exit_code: None })
     }
 
     /// Expand variables in a system action's paths and text.
@@ -332,6 +449,9 @@ impl Exec<'_> {
             }
             cmd.current_dir(wd);
         }
+        for (k, v) in crate::vars::standard_env(&self.ctx) {
+            cmd.env(k, v);
+        }
         let secrets = crate::secrets::env_vars(&self.inner.db);
         for (k, v) in &secrets {
             cmd.env(k, v);
@@ -356,7 +476,7 @@ impl Exec<'_> {
             if let Some(pid) = pid {
                 crate::platform::kill_tree(pid);
             }
-            return Err(ActionFailure { message: "Cancelled".into(), output: None, cancelled: true });
+            return Err(ActionFailure::cancelled());
         };
         let out = result.context("waiting for process")?;
         let mut text = crate::platform::decode(&out.stdout);
@@ -370,14 +490,17 @@ impl Exec<'_> {
         let text = truncate(&redact(&text, &secrets), MAX_OUTPUT);
         let output = if text.trim().is_empty() { None } else { Some(text) };
         let code = out.status.code();
+        let stdout = truncate(&redact(crate::platform::decode(&out.stdout).trim(), &secrets), 1024 * 1024);
         if out.status.success() {
-            Ok(ActionOutput { message: format!("{label} finished (exit code 0)"), output })
+            Ok(ActionOutput { message: format!("{label} finished (exit code 0)"), output, value: Some(stdout), status: None, exit_code: code })
         } else {
             let first_err = err.lines().map(str::trim).find(|l| !l.is_empty()).map(|l| format!(": {}", redact(l, &secrets))).unwrap_or_default();
             Err(ActionFailure {
                 message: format!("{label} failed with exit code {}{first_err}", code.map(|c| c.to_string()).unwrap_or_else(|| "?".into())),
                 output,
-                cancelled: false,
+                value: Some(stdout),
+                exit_code: code,
+                ..Default::default()
             })
         }
     }
@@ -454,7 +577,7 @@ impl Exec<'_> {
         if skipped > 0 {
             msg.push_str(&format!(", skipped {skipped} existing"));
         }
-        Ok(ActionOutput { message: msg, output: Some(done.join("\n")).filter(|s| !s.is_empty()) })
+        Ok(ActionOutput { message: msg, output: Some(done.join("\n")).filter(|s| !s.is_empty()), ..Default::default() })
     }
 
     async fn delete(&self, path: &str, recursive: bool, permanent: bool, older_than_days: u32) -> ActionResult {
@@ -497,6 +620,7 @@ impl Exec<'_> {
         Ok(ActionOutput {
             message: format!("Deleted {n} item(s){}", if permanent { " permanently" } else { " to the Recycle Bin" }),
             output: Some(list),
+            ..Default::default()
         })
     }
 
@@ -516,7 +640,7 @@ impl Exec<'_> {
         let outcome = self.run_steps(&task.steps, &prefix).await;
         self.stack.pop();
         if outcome.cancelled {
-            return Err(ActionFailure { message: "Cancelled".into(), output: None, cancelled: true });
+            return Err(ActionFailure::cancelled());
         }
         match outcome.fatal {
             Some(e) => Err(anyhow!("Workflow \"{}\" failed — {e}", task.name).into()),
@@ -539,6 +663,7 @@ fn permission_label(kind: PermissionKind) -> &'static str {
         PermissionKind::Delete => "Delete files",
         PermissionKind::Services => "Control system services",
         PermissionKind::System => "Power, sound, display and network",
+        PermissionKind::Network => "Send web requests",
         PermissionKind::None => "",
     }
 }
@@ -565,6 +690,22 @@ fn copy_recursive(src: &Path, dst: &Path) -> anyhow::Result<()> {
         std::fs::copy(src, dst)?;
     }
     Ok(())
+}
+
+fn describe_http_error(e: &reqwest::Error) -> String {
+    if e.is_timeout() {
+        "the server did not answer in time".into()
+    } else if e.is_connect() {
+        "could not connect (check the address and your internet connection)".into()
+    } else {
+        let mut msg = e.to_string();
+        let mut src = std::error::Error::source(e);
+        while let Some(s) = src {
+            msg = format!("{msg}: {s}");
+            src = s.source();
+        }
+        msg
+    }
 }
 
 fn truncate(s: &str, max: usize) -> String {

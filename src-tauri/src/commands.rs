@@ -126,8 +126,8 @@ pub fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings)
     let previous = state.engine.settings();
     // Validate side effects first so a bad hotkey doesn't leave settings half-applied.
     if previous.emergency_hotkey != settings.emergency_hotkey {
-        if let Err(e) = crate::apply_hotkey(&app, &settings.emergency_hotkey) {
-            let _ = crate::apply_hotkey(&app, &previous.emergency_hotkey);
+        if let Err(e) = crate::sync_shortcuts(&app, Some(&settings.emergency_hotkey)) {
+            let _ = crate::sync_shortcuts(&app, Some(&previous.emergency_hotkey));
             return Err(e);
         }
     }
@@ -192,7 +192,7 @@ pub fn restore(app: AppHandle, state: State<AppState>, path: String) -> Res<usiz
     let file = read_backup(&path)?;
     let n = state.engine.restore(file).map_err(err)?;
     let s = state.engine.settings();
-    let _ = crate::apply_hotkey(&app, &s.emergency_hotkey);
+    let _ = crate::sync_shortcuts(&app, Some(&s.emergency_hotkey));
     let _ = crate::apply_autostart(&app, s.launch_at_login);
     Ok(n)
 }

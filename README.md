@@ -17,6 +17,51 @@ cargo test -p scheduler-core   # engine tests (real commands, files, schedules, 
 Opening `http://localhost:1420` in a normal browser while `npm run dev` runs shows the UI
 with sample data (Tauri's IPC mock, `src/dev/mockBackend.ts`). It is never loaded in the app.
 
+## Triggers
+
+Time-based triggers: once, every N minutes/hours/days, daily, chosen weekdays,
+monthly, yearly, cron, at system startup, and at sign-in.
+
+Event triggers:
+- **Keyboard shortcut.** A global hotkey (e.g. `Ctrl+Alt+Q`) runs the task from
+  anywhere. The Event triggers page shows whether Windows accepted the shortcut or
+  another app already uses it.
+- **Network.** Joining or leaving a Wi-Fi network (any network or a named one), and
+  internet lost or restored. Uses the Windows Network List Manager, so no test traffic
+  is sent.
+- **Power.** Charger plugged in or unplugged, or the battery dropping below a level.
+- **Programs.** An app starts or exits.
+- **Folders.** A file appears, changes or is deleted.
+- **System conditions.** CPU, memory, free disk space or idle time.
+
+## Web requests and step results
+
+**Send a web request** calls any API or webhook (GET/POST/PUT/PATCH/DELETE/HEAD) with
+headers and a body. JSON bodies get their `Content-Type` automatically. The response
+can be saved to a file, and 4xx/5xx responses can count as failures or not.
+
+Every step's result is available to the steps after it:
+
+| Variable | Meaning |
+|---|---|
+| `{{step1.output}}` | command output (stdout), response body, or the step's message |
+| `{{step1.status}}` | HTTP status code |
+| `{{step1.exitCode}}`, `{{step1.ok}}` | exit code; whether the step succeeded |
+| `{{step1.json.data.items.0.name}}` | a field from a JSON output |
+| `{{prev.…}}` | the same, for the step right before |
+| `{{secret:NAME}}` | a saved secret (web requests only; redacted in logs) |
+
+The **"A value matches…"** condition compares values (equals, contains, greater than,
+is empty…). For example, "notify me only if `{{step1.status}}` does not equal 200".
+
+**Command injection protection.** Dynamic values (step results, the `{{file}}` that
+fired a folder trigger, process names) can contain anything, so they are never pasted
+into command text. In PowerShell, Command Prompt and bash steps they become
+environment variables referenced in the shell's own syntax (`$env:SS_VAR_1`,
+`!SS_VAR_1!` with delayed expansion, `${SS_VAR_1}`). The shell treats them as data,
+never as code. Scripts receive `SS_FILE`, `SS_PREV_OUTPUT`, `SS_STEP<N>_OUTPUT` and
+similar environment variables.
+
 ## Prebuilt actions
 
 The **Action library** page lists ready-made actions that need no commands or scripts.
@@ -84,8 +129,8 @@ can never run the same schedule.
   in the review screen. If the steps change (edit, import, restore, or tampering with the
   database), the task stops running until you approve again. Exported files never carry
   approval.
-- **Permissions** (Settings → Safety): apps, commands, scripts, file changes, deletion and
-  services can each be turned off. Blocked steps fail with a message pointing to the setting.
+- **Permissions** (Settings → Safety): apps, commands, scripts, file changes, deletion,
+  web requests, system actions and services can each be turned off. Blocked steps fail with a message pointing to the setting.
 - **Protected paths.** Drive roots, `Windows`, `Program Files`, `ProgramData`, your profile
   folder and its main folders, and the app's own data can never be deleted, moved or
   overwritten. Deletes go to the Recycle Bin unless a step explicitly says otherwise.
@@ -107,6 +152,9 @@ can never run the same schedule.
   *service* can't open apps or show notifications on your desktop (session 0 isolation), so
   "at system startup" means "when Smart Scheduler starts within 10 minutes of boot", i.e.
   at your sign-in.
+- Network triggers check every ~6 seconds, power and process triggers every 2 seconds.
+- Shortcuts that Windows reserves (e.g. `Win+L`) or another app already owns can't be
+  registered. The Event triggers page says so.
 - Process triggers poll every 2 seconds, so very short-lived processes can be missed.
 - Folder triggers fire after the folder has been quiet for 1.5 seconds, and are capped at
   12 firings per minute to protect against loops.
@@ -128,6 +176,7 @@ covers opening and closing apps, shells, scripts and process control. What remai
 | Service control | `launchctl` | `systemctl` (+ polkit for elevation) |
 | Prebuilt actions (`system_actions.rs`) | `pmset`, `osascript`, `defaults` | `loginctl`, `systemctl suspend`, `pactl`, `nmcli`, `gsettings` |
 | Idle time | `IOHIDSystem` / `ioreg` | XScreenSaver / logind `IdleHint` |
+| Wi-Fi / internet / power | `networksetup`, `SCNetworkReachability`, `pmset -g batt` | `nmcli`, NetworkManager, UPower |
 | Protected paths | already listed in `safety.rs` | already listed |
 | Autostart | LaunchAgent (configured in `lib.rs`) | XDG autostart (plugin handles it) |
 | Bundle targets | add `dmg`/`app` to `tauri.conf.json` | add `deb`/`appimage` |

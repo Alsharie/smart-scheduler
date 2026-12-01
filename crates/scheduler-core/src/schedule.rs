@@ -253,6 +253,12 @@ pub fn validate(trigger: &Trigger) -> Result<(), String> {
         Trigger::SystemCondition { threshold, .. } if !threshold.is_finite() || *threshold < 0.0 => {
             Err("Threshold must be a positive number".into())
         }
+        Trigger::Hotkey { accelerator } if !crate::safety::valid_accelerator(accelerator) => {
+            Err("Shortcuts need at least one modifier and a key, e.g. Ctrl+Alt+K".into())
+        }
+        Trigger::Power { event: crate::model::PowerEvent::BatteryBelow, threshold } if *threshold == 0 || *threshold >= 100 => {
+            Err("Battery level must be between 1 and 99%".into())
+        }
         _ => Ok(()),
     }
 }

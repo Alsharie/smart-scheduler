@@ -242,6 +242,8 @@ export function TaskEditor() {
                   <StepEditor
                     step={selectedStep}
                     currentTaskId={task.id}
+                    index={task.steps.findIndex((s) => s.id === selectedStep.id)}
+                    steps={task.steps}
                     onChange={(ns) => set({ steps: task.steps.map((s) => (s.id === ns.id ? ns : s)) })}
                   />
                 </>

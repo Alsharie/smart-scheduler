@@ -98,6 +98,18 @@ pub fn idle_seconds() -> Option<u64> {
 
 pub fn hide_console(_cmd: &mut std::process::Command) {}
 
+pub fn wifi_ssid() -> Option<String> {
+    None
+}
+
+pub fn internet_connected() -> Option<bool> {
+    None
+}
+
+pub fn power_status() -> Option<(bool, Option<u8>)> {
+    None
+}
+
 pub const DEFAULT_SHELL: Shell = Shell::Bash;
 
 /// Terminate a process (children are reaped by their parent's exit).

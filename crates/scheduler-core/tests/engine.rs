@@ -390,3 +390,147 @@ fn volume_roundtrip_through_core_audio() {
     assert_eq!(scheduler_core::system_actions::volume_percent().unwrap(), before);
     e.shutdown();
 }
+
+/// Minimal HTTP server for tests: answers every request with `status` and `body`.
+fn test_server(status: u16, body: &'static str) -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut stream = stream;
+            let mut buf = [0u8; 8192];
+            let _ = stream.read(&mut buf);
+            let reason = if status == 200 { "OK" } else { "Internal Server Error" };
+            let resp = format!(
+                "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    });
+    format!("http://{addr}/api")
+}
+
+fn http(url: &str) -> Action {
+    Action::HttpRequest {
+        method: HttpMethod::Get,
+        url: url.into(),
+        headers: "Accept: application/json\nX-Token: {{secret:NOPE}}".into(),
+        body: String::new(),
+        timeout_secs: 10,
+        fail_on_error_status: true,
+        save_to: String::new(),
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn web_request_variables_flow_into_later_steps() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (e, _) = engine(tmp.path());
+    let url = test_server(200, r#"{"status":"ok","count":3,"items":[{"name":"alpha"}]}"#);
+    let marker = tmp.path().join("ok.txt");
+
+    let mut write_if_ok = step(Action::CreateFile { path: marker.to_string_lossy().into(), content: "{{step1.json.items.0.name}}".into(), overwrite: true });
+    write_if_ok.condition = Some(Condition { check: Check::Compare { left: "{{step1.status}}".into(), op: CompareOp::Equals, right: "200".into() }, negate: false });
+
+    let t = task(
+        "API",
+        vec![],
+        vec![
+            step(http(&url)),
+            step(Action::RunCommand { command: "Write-Output \"count={{step1.json.count}}\"".into(), shell: Shell::PowerShell, working_dir: String::new(), timeout_secs: 30 }),
+            write_if_ok,
+        ],
+    );
+    let saved = e.save_task(t, true).unwrap();
+    let run = wait_for_run(&e, e.run_now(&saved.id).unwrap().unwrap(), Duration::from_secs(60));
+    let logs = e.run_logs(run.id).unwrap();
+    assert_eq!(run.status, RunStatus::Success, "{logs:#?}");
+    assert!(logs.iter().any(|l| l.message.contains("200 OK")), "{logs:#?}");
+    assert!(logs.iter().any(|l| l.output.as_deref().is_some_and(|o| o.contains("count=3"))), "{logs:#?}");
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), "alpha");
+    e.shutdown();
+}
+
+#[cfg(windows)]
+#[test]
+fn error_status_fails_step_but_stays_usable() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (e, _) = engine(tmp.path());
+    let url = test_server(500, r#"{"error":"down"}"#);
+    let marker = tmp.path().join("alert.txt");
+    let mut call = step(http(&url));
+    call.continue_on_error = true;
+    let mut alert = step(Action::CreateFile { path: marker.to_string_lossy().into(), content: "status {{prev.status}}: {{prev.json.error}}".into(), overwrite: true });
+    alert.condition = Some(Condition { check: Check::Compare { left: "{{step1.status}}".into(), op: CompareOp::GreaterThan, right: "399".into() }, negate: false });
+    let saved = e.save_task(task("Health", vec![], vec![call, alert]), true).unwrap();
+    let run = wait_for_run(&e, e.run_now(&saved.id).unwrap().unwrap(), Duration::from_secs(60));
+    assert_eq!(run.status, RunStatus::Partial, "{:#?}", e.run_logs(run.id).unwrap());
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), "status 500: down");
+    e.shutdown();
+}
+
+#[cfg(windows)]
+#[test]
+fn step_output_cannot_inject_shell_commands() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (e, _) = engine(tmp.path());
+    let t = task(
+        "Injection",
+        vec![],
+        vec![
+            step(Action::RunCommand { command: "Write-Output 'hello & echo PWNED'".into(), shell: Shell::PowerShell, working_dir: String::new(), timeout_secs: 30 }),
+            step(Action::RunCommand { command: "echo {{prev.output}}".into(), shell: Shell::Cmd, working_dir: String::new(), timeout_secs: 30 }),
+            step(Action::RunCommand { command: "Write-Output \"{{step1.output}}\"; $x = 1".into(), shell: Shell::PowerShell, working_dir: String::new(), timeout_secs: 30 }),
+        ],
+    );
+    let saved = e.save_task(t, true).unwrap();
+    let run = wait_for_run(&e, e.run_now(&saved.id).unwrap().unwrap(), Duration::from_secs(60));
+    let logs = e.run_logs(run.id).unwrap();
+    assert_eq!(run.status, RunStatus::Success, "{logs:#?}");
+    let outputs: Vec<String> = logs.iter().filter_map(|l| l.output.clone()).collect();
+    assert_eq!(outputs.len(), 3, "{logs:#?}");
+    for o in &outputs[1..] {
+        assert!(o.contains("hello & echo PWNED"), "value must arrive as plain text: {o}");
+        assert!(!o.lines().any(|l| l.trim() == "PWNED"), "injected command ran: {o}");
+    }
+    e.shutdown();
+}
+
+#[test]
+fn hotkey_bindings_and_firing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (e, _) = engine(tmp.path());
+    let marker = tmp.path().join("hotkey.txt");
+    assert!(e
+        .save_task(task("Bad key", vec![Trigger::Hotkey { accelerator: "K".into() }], vec![step(Action::Wait { seconds: 0 })]), true)
+        .is_err());
+    let saved = e
+        .save_task(
+            task(
+                "Hotkey",
+                vec![Trigger::Hotkey { accelerator: "Ctrl+Alt+K".into() }],
+                vec![step(Action::CreateFile { path: marker.to_string_lossy().into(), content: "{{trigger}}".into(), overwrite: true })],
+            ),
+            true,
+        )
+        .unwrap();
+    assert_eq!(e.hotkey_bindings(), vec![("Ctrl+Alt+K".to_string(), saved.id.clone(), 0)]);
+    e.fire_hotkey(&saved.id, 0);
+    assert!(wait_until(Duration::from_secs(10), || marker.exists()));
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), "hotkey");
+    e.set_enabled(&saved.id, false).unwrap();
+    assert!(e.hotkey_bindings().is_empty());
+    e.shutdown();
+}
+
+#[cfg(windows)]
+#[test]
+fn network_and_power_probes_work() {
+    // Read-only probes used by the network/power monitors.
+    assert!(scheduler_core::platform::power_status().is_some());
+    let _ = scheduler_core::platform::wifi_ssid();
+    assert!(scheduler_core::platform::internet_connected().is_some());
+}

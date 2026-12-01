@@ -137,6 +137,25 @@ const tasks: Task[] = [
     lastStatus: null,
     nextRunAt: todayAt(23, 30),
   },
+  {
+    id: "t7",
+    name: "Website check",
+    description: "",
+    enabled: true,
+    triggers: [{ type: "interval", every: 15, unit: "minutes", startAt: "2026-01-01T00:00:00" }, { type: "hotkey", accelerator: "Ctrl+Alt+W" }],
+    steps: [
+      step("w1", { type: "httpRequest", method: "GET", url: "https://example.com/health", headers: "Authorization: Bearer {{secret:API_TOKEN}}", body: "", timeoutSecs: 20, failOnErrorStatus: false, saveTo: "" }, { continueOnError: true, name: "Request the page" }),
+      step("w2", { type: "notify", title: "Website problem", message: "Status {{step1.status}}" }, { condition: { type: "compare", left: "{{step1.status}}", op: "notEquals", right: "200", negate: false } }),
+    ],
+    options: opts,
+    approvedHash: "x",
+    approved: true,
+    createdAt: iso(-9000),
+    updatedAt: iso(-900),
+    lastRunAt: iso(-10),
+    lastStatus: "success",
+    nextRunAt: iso(5),
+  },
 ];
 
 const runs: Run[] = [
@@ -167,7 +186,7 @@ let settings: Settings = {
   defaultRunMissed: true,
   emergencyHotkey: "CommandOrControl+Alt+Shift+X",
   paused: false,
-  permissions: { apps: true, commands: true, scripts: true, files: true, delete: true, services: false, system: true, approvedServices: ["Spooler"], powershellBypass: false },
+  permissions: { apps: true, commands: true, scripts: true, files: true, delete: true, services: false, system: true, network: true, approvedServices: ["Spooler"], powershellBypass: false },
 };
 
 function preview(count: number) {

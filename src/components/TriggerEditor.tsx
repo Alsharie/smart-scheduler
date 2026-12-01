@@ -47,6 +47,52 @@ function ProcessInput({ value, onChange }: { value: string; onChange: (v: string
   );
 }
 
+const MODIFIER_CODES = ["ControlLeft", "ControlRight", "AltLeft", "AltRight", "ShiftLeft", "ShiftRight", "MetaLeft", "MetaRight", "OSLeft", "OSRight"];
+
+/** Build a Tauri accelerator ("Ctrl+Alt+K") from a key event. */
+export function acceleratorFromEvent(e: React.KeyboardEvent): string | null {
+  if (MODIFIER_CODES.includes(e.code)) return null;
+  const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Super"].filter(Boolean) as string[];
+  if (mods.length === 0) return null;
+  const key = e.code.startsWith("Key") ? e.code.slice(3) : e.code.startsWith("Digit") ? e.code.slice(5) : e.code;
+  return [...mods, key].join("+");
+}
+
+export function HotkeyInput({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [recording, setRecording] = useState(false);
+  return (
+    <div className="flex items-center gap-2">
+      <input
+        readOnly
+        value={recording ? "Press the keys…" : value}
+        placeholder="Click, then press a shortcut"
+        onFocus={() => setRecording(true)}
+        onBlur={() => setRecording(false)}
+        onKeyDown={(e) => {
+          if (e.key === "Tab") return;
+          e.preventDefault();
+          if (e.key === "Escape") {
+            (e.target as HTMLInputElement).blur();
+            return;
+          }
+          const acc = acceleratorFromEvent(e);
+          if (acc) {
+            onChange(acc);
+            (e.target as HTMLInputElement).blur();
+          }
+        }}
+        className={clsx("field-input code w-64 cursor-pointer", recording && "border-signal")}
+        aria-label="Keyboard shortcut"
+      />
+      {value && !recording && (
+        <button type="button" className="text-[12.5px] font-medium text-ink-2 hover:text-ink" onClick={() => onChange("")}>
+          Clear
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** Fields for one trigger. */
 export function TriggerFields({ trigger, onChange }: { trigger: Trigger; onChange: (t: Trigger) => void }) {
   const set = (patch: Partial<Trigger>) => onChange({ ...trigger, ...patch } as Trigger);
@@ -179,6 +225,47 @@ export function TriggerFields({ trigger, onChange }: { trigger: Trigger; onChang
             </div>
           </div>
           <p className="text-[12px] text-ink-3">Fires once the folder is quiet for 1.5 seconds, so large copies finish first. Use {"{{file}}"} in actions for the file's path.</p>
+        </div>
+      );
+    case "hotkey":
+      return (
+        <Field label="Shortcut" hint="Works anywhere in Windows, even with this window closed. Use at least one of Ctrl, Alt, Shift or Win plus a key.">
+          <HotkeyInput value={trigger.accelerator} onChange={(accelerator) => set({ accelerator })} />
+        </Field>
+      );
+    case "network":
+      return (
+        <div className="flex flex-wrap items-end gap-4">
+          <Field label="When" className="w-64">
+            <Select value={trigger.event} onChange={(e) => set({ event: e.target.value as "online" })}>
+              <option value="wifiConnected">this PC joins a Wi-Fi network</option>
+              <option value="wifiDisconnected">this PC leaves a Wi-Fi network</option>
+              <option value="online">the internet connection comes back</option>
+              <option value="offline">the internet connection is lost</option>
+            </Select>
+          </Field>
+          {(trigger.event === "wifiConnected" || trigger.event === "wifiDisconnected") && (
+            <Field label="Network name" className="w-56" hint="Leave empty for any network">
+              <Input value={trigger.ssid} onChange={(e) => set({ ssid: e.target.value })} placeholder="Office-WiFi" />
+            </Field>
+          )}
+        </div>
+      );
+    case "power":
+      return (
+        <div className="flex flex-wrap items-end gap-4">
+          <Field label="When" className="w-64">
+            <Select value={trigger.event} onChange={(e) => set({ event: e.target.value as "unplugged" })}>
+              <option value="unplugged">the charger is unplugged</option>
+              <option value="pluggedIn">the charger is plugged in</option>
+              <option value="batteryBelow">the battery drops below</option>
+            </Select>
+          </Field>
+          {trigger.event === "batteryBelow" && (
+            <Field label="Battery level" className="w-32">
+              <NumberInput min={1} max={99} suffix="%" value={trigger.threshold} onChange={(threshold) => set({ threshold })} />
+            </Field>
+          )}
         </div>
       );
     case "systemCondition": {

@@ -14,6 +14,9 @@ const KIND_TO_TYPE: Record<string, TriggerType> = {
   system: "systemCondition",
   startup: "startup",
   logon: "logon",
+  hotkey: "hotkey",
+  network: "network",
+  power: "power",
 };
 
 export function Triggers() {
@@ -91,6 +94,9 @@ export function Triggers() {
             {EVENT_TRIGGERS.map((t) => {
               const meta = TRIGGERS[t];
               const note = {
+                hotkey: "A keyboard shortcut that works anywhere, even with this window closed.",
+                network: "Joining or leaving a Wi-Fi network, or the internet going down and coming back.",
+                power: "Charger plugged in or unplugged, or the battery running low.",
                 startup: "Once per boot, when Smart Scheduler starts with Windows.",
                 logon: "Each time you sign in to Windows.",
                 processStarted: "Checks running programs every 2 seconds.",

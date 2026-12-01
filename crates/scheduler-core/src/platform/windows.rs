@@ -185,7 +185,8 @@ pub fn shell_command(shell: Shell, command: &str) -> Result<tokio::process::Comm
         }
         Shell::Cmd => {
             let mut c = tokio::process::Command::new("cmd.exe");
-            c.raw_arg(format!("/S /C \"chcp 65001 >nul & {command}\""));
+            // /V:ON enables delayed expansion, so variable values (!NAME!) are not re-parsed.
+            c.raw_arg(format!("/V:ON /S /C \"chcp 65001 >nul & {command}\""));
             c
         }
         Shell::Sh | Shell::Bash => {
@@ -342,6 +343,45 @@ pub fn idle_seconds() -> Option<u64> {
     // SAFETY: GetTickCount has no preconditions.
     let now = unsafe { GetTickCount() };
     Some((now.wrapping_sub(info.dwTime) / 1000) as u64)
+}
+
+/// Name of the Wi-Fi network this PC is connected to, if any.
+pub fn wifi_ssid() -> Option<String> {
+    let out = std::process::Command::new("netsh")
+        .args(["wlan", "show", "interfaces"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    let text = decode(&out.stdout);
+    text.lines().find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        (k.trim() == "SSID").then(|| v.trim().to_string()).filter(|s| !s.is_empty())
+    })
+}
+
+/// Whether Windows reports internet connectivity (Network List Manager; no traffic is sent).
+pub fn internet_connected() -> Option<bool> {
+    use windows::Win32::Networking::NetworkListManager::{INetworkListManager, NetworkListManager};
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
+    // SAFETY: COM initialised on this thread; the interface is released on drop.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let nlm: INetworkListManager = CoCreateInstance(&NetworkListManager, None, CLSCTX_ALL).ok()?;
+        nlm.IsConnectedToInternet().ok().map(|b| b.as_bool())
+    }
+}
+
+/// (on AC power, battery percent if the PC has a battery).
+pub fn power_status() -> Option<(bool, Option<u8>)> {
+    use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    // SAFETY: zeroed POD struct filled in by the call.
+    let mut s: SYSTEM_POWER_STATUS = unsafe { std::mem::zeroed() };
+    if unsafe { GetSystemPowerStatus(&mut s) } == 0 {
+        return None;
+    }
+    let on_ac = s.ACLineStatus != 0; // 1 = online, 255 = unknown (desktops)
+    let battery = if s.BatteryFlag & 128 != 0 || s.BatteryLifePercent == 255 { None } else { Some(s.BatteryLifePercent) };
+    Some((on_ac, battery))
 }
 
 /// Apply "no console window" to a std command (used by helpers outside this module).

@@ -48,6 +48,17 @@ pub fn delete(db: &Db, name: &str) -> Result<()> {
     Ok(())
 }
 
+/// All secrets by name (for `{{secret:NAME}}` in web requests).
+pub fn all(db: &Db) -> std::collections::HashMap<String, String> {
+    list(db)
+        .into_iter()
+        .filter_map(|n| {
+            let v = entry(&n).ok()?.get_password().ok()?;
+            Some((n, v))
+        })
+        .collect()
+}
+
 /// Environment variables for child processes: (`SECRET_NAME`, value).
 pub fn env_vars(db: &Db) -> Vec<(String, String)> {
     list(db)

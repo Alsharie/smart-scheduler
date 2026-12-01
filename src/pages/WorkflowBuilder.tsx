@@ -122,6 +122,8 @@ export function WorkflowBuilder() {
                   <StepEditor
                     step={selectedStep}
                     currentTaskId={draft.id}
+                    index={draft.steps.findIndex((s) => s.id === selectedStep.id)}
+                    steps={draft.steps}
                     onChange={(ns) => setDraft({ ...draft, steps: draft.steps.map((s) => (s.id === ns.id ? ns : s)) })}
                   />
                 </>

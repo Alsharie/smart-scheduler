@@ -1,4 +1,4 @@
-import { AlarmClock, Archive, Coffee, FileInput, type LucideIcon, MoonStar, PowerOff, Sparkles, Trash } from "lucide-react";
+import { AlarmClock, Archive, BatteryLow, Coffee, FileInput, Globe, Keyboard, type LucideIcon, MoonStar, PowerOff, Sparkles, Trash } from "lucide-react";
 import { blankTask, newStep } from "./catalog";
 import { localNow } from "./format";
 import type { Action, Task } from "./types";
@@ -83,6 +83,64 @@ export const TEMPLATES: Template[] = [
       options: { ...blankTask().options, runMissed: true, retryCount: 2, retryDelaySecs: 60 },
       steps: [
         step({ type: "copyPath", source: `${home}\\Documents\\Projects`, destination: "D:\\Backups\\Projects-{{date}}", overwrite: false }),
+      ],
+    }),
+  },
+  {
+    id: "uptime",
+    title: "Check that a website is up",
+    summary: "Every 15 minutes, request a page and notify me if it doesn't answer with 200 OK.",
+    icon: Globe,
+    build: () => {
+      const start = new Date();
+      start.setSeconds(0, 0);
+      return {
+        ...blankTask(),
+        name: "Website check",
+        triggers: [{ type: "interval", every: 15, unit: "minutes", startAt: localNow(start) }],
+        options: { ...blankTask().options, runMissed: false },
+        steps: [
+          {
+            ...step({ type: "httpRequest", method: "GET", url: "https://example.com", headers: "", body: "", timeoutSecs: 20, failOnErrorStatus: false, saveTo: "" }),
+            name: "Request the page",
+            continueOnError: true,
+          },
+          {
+            ...step({ type: "notify", title: "Website problem", message: "example.com answered {{step1.status}} (or did not answer)." }),
+            condition: { type: "compare", left: "{{step1.status}}", op: "notEquals", right: "200", negate: false },
+          },
+        ],
+      };
+    },
+  },
+  {
+    id: "quiet",
+    title: "Quiet mode on a shortcut",
+    summary: "Press Ctrl+Alt+Q to mute, show the desktop and lock the screen.",
+    icon: Keyboard,
+    build: () => ({
+      ...blankTask(),
+      name: "Quiet mode",
+      triggers: [{ type: "hotkey", accelerator: "Ctrl+Alt+Q" }],
+      steps: [
+        step({ type: "system", op: { kind: "mute" } }),
+        step({ type: "system", op: { kind: "showDesktop" } }),
+        step({ type: "system", op: { kind: "lockScreen" } }),
+      ],
+    }),
+  },
+  {
+    id: "battery",
+    title: "Save battery when unplugged",
+    summary: "When the charger is unplugged: lower the volume and remind me how long is left.",
+    icon: BatteryLow,
+    build: () => ({
+      ...blankTask(),
+      name: "On battery",
+      triggers: [{ type: "power", event: "unplugged", threshold: 20 }],
+      steps: [
+        step({ type: "system", op: { kind: "setVolume", percent: 30 } }),
+        step({ type: "notify", title: "Running on battery", message: "Volume lowered to save power." }),
       ],
     }),
   },

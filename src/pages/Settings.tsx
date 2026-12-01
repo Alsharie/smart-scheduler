@@ -42,6 +42,7 @@ const PERMISSIONS: { key: keyof Omit<Permissions, "approvedServices" | "powershe
   { key: "files", title: "Create, copy, move and rename files", description: "File and folder changes outside protected system locations." },
   { key: "delete", title: "Delete files", description: "Goes to the Recycle Bin unless a step says otherwise. System folders are always protected." },
   { key: "system", title: "Power, sound, display and network", description: "Prebuilt actions such as shut down, lock, volume, theme, wallpaper and Wi-Fi." },
+  { key: "network", title: "Send web requests", description: "Call APIs and webhooks. Saved secrets can be used in headers with {{secret:NAME}}." },
   { key: "services", title: "Control system services", description: "Start or stop services on the approved list below. Windows asks for administrator approval." },
 ];
 

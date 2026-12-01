@@ -28,9 +28,13 @@ import {
   Workflow,
   XSquare,
   Zap,
+  Send,
+  Keyboard,
+  Wifi,
+  BatteryCharging,
   CircleStop,
 } from "lucide-react";
-import type { Action, ActionType, Check, Step, Task, Trigger, TriggerType } from "./types";
+import type { Action, ActionType, Check, CompareOp, Step, Task, Trigger, TriggerType } from "./types";
 import { formatTime, localNow } from "./format";
 import { SYSTEM_OPS, describeSystemOp } from "./systemActions";
 
@@ -178,6 +182,14 @@ export const ACTIONS: Record<ActionType, ActionMeta> = {
     risk: "changes",
     make: () => ({ type: "system", op: { kind: "lockScreen" } }),
   },
+  httpRequest: {
+    label: "Send a web request",
+    hint: "Call an API or webhook",
+    icon: Send,
+    group: "Apps & web",
+    risk: "changes",
+    make: () => ({ type: "httpRequest", method: "GET", url: "https://", headers: "", body: "", timeoutSecs: 30, failOnErrorStatus: true, saveTo: "" }),
+  },
   service: {
     label: "Start or stop a service",
     hint: "Approved Windows services only",
@@ -249,6 +261,8 @@ export function describeAction(a: Action, tasks?: Task[]): string {
       return `Wait ${humanSeconds(a.seconds)}`;
     case "system":
       return describeSystemOp(a.op);
+    case "httpRequest":
+      return `${a.method} ${a.url || "…"}`;
   }
 }
 
@@ -296,6 +310,9 @@ export const TRIGGERS: Record<TriggerType, TriggerMeta> = {
     kind: "event",
     make: () => ({ type: "fileChanged", path: "", recursive: false, pattern: "", event: "created" }),
   },
+  hotkey: { label: "When I press a shortcut", icon: Keyboard, kind: "event", make: () => ({ type: "hotkey", accelerator: "" }) },
+  network: { label: "When the network changes", icon: Wifi, kind: "event", make: () => ({ type: "network", event: "wifiConnected", ssid: "" }) },
+  power: { label: "When the power source changes", icon: BatteryCharging, kind: "event", make: () => ({ type: "power", event: "unplugged", threshold: 20 }) },
   systemCondition: {
     label: "When a system condition is met",
     icon: Cpu,
@@ -305,7 +322,7 @@ export const TRIGGERS: Record<TriggerType, TriggerMeta> = {
 };
 
 export const TIME_TRIGGERS: TriggerType[] = ["once", "interval", "daily", "weekly", "monthly", "yearly", "cron"];
-export const EVENT_TRIGGERS: TriggerType[] = ["startup", "logon", "processStarted", "processStopped", "fileChanged", "systemCondition"];
+export const EVENT_TRIGGERS: TriggerType[] = ["hotkey", "startup", "logon", "network", "power", "processStarted", "processStopped", "fileChanged", "systemCondition"];
 
 export const DAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 export const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -359,12 +376,40 @@ export function describeTrigger(t: Trigger): string {
       const ev = { any: "changes", created: "appears", modified: "is modified", removed: "is deleted" }[t.event];
       return `When ${t.pattern ? `a ${t.pattern} file` : "a file"} ${ev} in ${t.path || "…"}`;
     }
+    case "hotkey":
+      return t.accelerator ? `When I press ${t.accelerator}` : "When I press a shortcut";
+    case "network": {
+      const net = t.ssid ? `Wi-Fi “${t.ssid}”` : "any Wi-Fi network";
+      return {
+        wifiConnected: `When this PC joins ${net}`,
+        wifiDisconnected: `When this PC leaves ${net}`,
+        online: "When the internet connection comes back",
+        offline: "When the internet connection is lost",
+      }[t.event];
+    }
+    case "power":
+      return {
+        pluggedIn: "When the charger is plugged in",
+        unplugged: "When the charger is unplugged",
+        batteryBelow: `When the battery drops below ${t.threshold}%`,
+      }[t.event];
     case "systemCondition": {
       const unit = t.metric === "idleSeconds" ? " s" : "%";
       return `When ${metricText[t.metric].toLowerCase()} is ${t.comparison} ${t.threshold}${unit}${t.sustainSecs ? ` for ${humanSeconds(t.sustainSecs)}` : ""}`;
     }
   }
 }
+
+export const COMPARE_TEXT: Record<CompareOp, string> = {
+  equals: "equals",
+  notEquals: "does not equal",
+  contains: "contains",
+  notContains: "does not contain",
+  greaterThan: "is greater than",
+  lessThan: "is less than",
+  isEmpty: "is empty",
+  isNotEmpty: "is not empty",
+};
 
 export function describeCheck(c: Check & { negate?: boolean }): string {
   const base = (() => {
@@ -379,6 +424,8 @@ export function describeCheck(c: Check & { negate?: boolean }): string {
         return `today is ${daysText(c.days)}`;
       case "previousStepSucceeded":
         return "the previous step succeeded";
+      case "compare":
+        return `${c.left || "…"} ${COMPARE_TEXT[c.op]}${c.op === "isEmpty" || c.op === "isNotEmpty" ? "" : ` ${c.right}`}`;
     }
   })();
   return c.negate ? `only if not: ${base}` : `only if ${base}`;

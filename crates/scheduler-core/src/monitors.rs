@@ -44,6 +44,25 @@ pub fn describe(t: &Trigger) -> (String, String) {
             let sustain = if *sustain_secs > 0 { format!(" for {sustain_secs}s") } else { String::new() };
             ("system".into(), format!("When {m} is {cmp} {threshold}{unit}{sustain}"))
         }
+        Trigger::Hotkey { accelerator } => ("hotkey".into(), format!("When you press {accelerator}")),
+        Trigger::Network { event, ssid } => {
+            let net = if ssid.is_empty() { "any Wi-Fi network".to_string() } else { format!("Wi-Fi \"{ssid}\"") };
+            let text = match event {
+                NetworkEvent::WifiConnected => format!("When this PC joins {net}"),
+                NetworkEvent::WifiDisconnected => format!("When this PC leaves {net}"),
+                NetworkEvent::Online => "When the internet connection comes back".to_string(),
+                NetworkEvent::Offline => "When the internet connection is lost".to_string(),
+            };
+            ("network".into(), text)
+        }
+        Trigger::Power { event, threshold } => {
+            let text = match event {
+                PowerEvent::PluggedIn => "When the charger is plugged in".to_string(),
+                PowerEvent::Unplugged => "When the charger is unplugged".to_string(),
+                PowerEvent::BatteryBelow => format!("When the battery drops below {threshold}%"),
+            };
+            ("power".into(), text)
+        }
         Trigger::Startup { delay_secs } => ("startup".into(), format!("At system startup{}", delay_text(*delay_secs))),
         Trigger::Logon { delay_secs } => ("logon".into(), format!("When you sign in{}", delay_text(*delay_secs))),
         _ => ("time".into(), "Scheduled".into()),
@@ -95,6 +114,12 @@ fn fire(engine: &Engine, limiter: &mut RateLimiter, task: &Task, idx: usize, sou
 
 // ------------------------------------------------------- process + system
 
+#[derive(Clone, PartialEq)]
+struct NetState {
+    ssid: Option<String>,
+    online: Option<bool>,
+}
+
 struct CondState {
     since: Option<Instant>,
     fired_this_episode: bool,
@@ -115,6 +140,9 @@ async fn poll_loop(engine: Engine) {
     let mut limiter = RateLimiter { fires: HashMap::new() };
     let mut version = 0;
     let mut tasks: Vec<Task> = Vec::new();
+    let mut tick: u64 = 0;
+    let mut net_prev: Option<NetState> = None;
+    let mut power_prev: Option<(bool, Option<u8>)> = None;
 
     loop {
         tokio::select! {
@@ -125,10 +153,24 @@ async fn poll_loop(engine: Engine) {
         if v != version {
             version = v;
             tasks = engine.list_tasks().unwrap_or_default();
-            tasks.retain(|t| t.enabled && t.triggers.iter().any(|tr| matches!(tr, Trigger::ProcessStarted { .. } | Trigger::ProcessStopped { .. } | Trigger::SystemCondition { .. })));
+            tasks.retain(|t| {
+                t.enabled
+                    && t.triggers.iter().any(|tr| {
+                        matches!(
+                            tr,
+                            Trigger::ProcessStarted { .. }
+                                | Trigger::ProcessStopped { .. }
+                                | Trigger::SystemCondition { .. }
+                                | Trigger::Network { .. }
+                                | Trigger::Power { .. }
+                        )
+                    })
+            });
         }
         if tasks.is_empty() {
             prev_names = None;
+            net_prev = None;
+            power_prev = None;
             continue;
         }
 
@@ -151,10 +193,86 @@ async fn poll_loop(engine: Engine) {
             }
         }
 
+        tick += 1;
+        let wants_net = tasks.iter().any(|t| t.triggers.iter().any(|tr| matches!(tr, Trigger::Network { .. })));
+        let net_now = if wants_net && (tick % 3 == 1 || net_prev.is_none()) {
+            let (ssid, online) = tokio::task::spawn_blocking(|| (crate::platform::wifi_ssid(), crate::platform::internet_connected()))
+                .await
+                .unwrap_or((None, None));
+            Some(NetState { ssid, online })
+        } else {
+            None
+        };
+        let wants_power = tasks.iter().any(|t| t.triggers.iter().any(|tr| matches!(tr, Trigger::Power { .. })));
+        let power_now = if wants_power { crate::platform::power_status() } else { None };
+
         for task in &tasks {
             for (idx, trig) in task.triggers.iter().enumerate() {
                 let key = (task.id.clone(), idx);
                 match trig {
+                    Trigger::Network { event, ssid } => {
+                        let Some(now) = &net_now else { continue };
+                        let detail = match (&now.ssid, now.online) {
+                            (Some(s), Some(true)) => format!("On Wi-Fi \"{s}\", online"),
+                            (Some(s), _) => format!("On Wi-Fi \"{s}\""),
+                            (None, Some(true)) => "Online (not on Wi-Fi)".to_string(),
+                            (None, Some(false)) => "Offline".to_string(),
+                            (None, None) => "Network status unavailable".to_string(),
+                        };
+                        set_info(&engine, key.clone(), |i| {
+                            i.active = true;
+                            i.detail = Some(detail);
+                        });
+                        let Some(prev) = &net_prev else { continue };
+                        let matches_ssid = |s: &Option<String>| s.as_ref().is_some_and(|s| ssid.is_empty() || s.eq_ignore_ascii_case(ssid.trim()));
+                        let fired = match event {
+                            NetworkEvent::WifiConnected => matches_ssid(&now.ssid) && prev.ssid != now.ssid,
+                            NetworkEvent::WifiDisconnected => matches_ssid(&prev.ssid) && prev.ssid != now.ssid,
+                            NetworkEvent::Online => prev.online == Some(false) && now.online == Some(true),
+                            NetworkEvent::Offline => prev.online == Some(true) && now.online == Some(false),
+                        };
+                        if fired {
+                            let ctx = RunContext { source: "network".into(), ..Default::default() };
+                            fire(&engine, &mut limiter, task, idx, "network", ctx);
+                        }
+                    }
+                    Trigger::Power { event, threshold } => {
+                        let Some((on_ac, battery)) = power_now else {
+                            set_info(&engine, key, |i| {
+                                i.active = false;
+                                i.detail = Some("Power status unavailable".into());
+                            });
+                            continue;
+                        };
+                        if *event == PowerEvent::BatteryBelow && battery.is_none() {
+                            set_info(&engine, key, |i| {
+                                i.active = false;
+                                i.detail = Some("This PC has no battery".into());
+                            });
+                            continue;
+                        }
+                        let detail = match battery {
+                            Some(b) => format!("{} · battery {b}%", if on_ac { "Plugged in" } else { "On battery" }),
+                            None => if on_ac { "Plugged in".to_string() } else { "On battery".to_string() },
+                        };
+                        set_info(&engine, key.clone(), |i| {
+                            i.active = true;
+                            i.detail = Some(detail);
+                        });
+                        let Some((prev_ac, prev_batt)) = power_prev else { continue };
+                        let fired = match event {
+                            PowerEvent::PluggedIn => !prev_ac && on_ac,
+                            PowerEvent::Unplugged => prev_ac && !on_ac,
+                            PowerEvent::BatteryBelow => {
+                                let t = *threshold;
+                                !on_ac && battery.is_some_and(|b| b < t) && (prev_ac || prev_batt.is_none_or(|p| p >= t))
+                            }
+                        };
+                        if fired {
+                            let ctx = RunContext { source: "power".into(), ..Default::default() };
+                            fire(&engine, &mut limiter, task, idx, "power", ctx);
+                        }
+                    }
                     Trigger::ProcessStarted { process } | Trigger::ProcessStopped { process } => {
                         let Some(names) = &names else { continue };
                         let target = crate::platform::processes::normalize(process);
@@ -221,6 +339,12 @@ async fn poll_loop(engine: Engine) {
         }
         if names.is_some() {
             prev_names = names;
+        }
+        if net_now.is_some() {
+            net_prev = net_now;
+        }
+        if power_now.is_some() {
+            power_prev = power_now;
         }
     }
 }

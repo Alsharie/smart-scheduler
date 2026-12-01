@@ -39,4 +39,4 @@ export function PathInput({
   );
 }
 
-export const VARIABLES_HINT = "You can use {{date}}, {{time}}, {{datetime}}, {{task}}, {{file}}, {{fileName}}, {{process}} and %ENV% variables.";
+export const VARIABLES_HINT = "You can use {{date}}, {{time}}, {{task}}, {{file}}, {{fileName}}, {{process}}, results of earlier steps like {{step1.output}}, and %ENV% variables.";

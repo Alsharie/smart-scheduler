@@ -433,6 +433,47 @@ impl Engine {
         inner.host.changed(Change::Engine);
     }
 
+    /// Global shortcuts wanted by enabled tasks: (accelerator, task id, trigger index).
+    pub fn hotkey_bindings(&self) -> Vec<(String, String, usize)> {
+        self.list_tasks()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|t| t.enabled)
+            .flat_map(|t| {
+                t.triggers
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, tr)| match tr {
+                        Trigger::Hotkey { accelerator } => Some((accelerator.trim().to_string(), t.id.clone(), i)),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
+    /// The shell reports whether a task's shortcut could be registered.
+    pub fn set_hotkey_status(&self, task_id: &str, idx: usize, registered: bool, detail: String) {
+        let mut m = self.inner.monitors.lock().unwrap_or_else(|e| e.into_inner());
+        let info = m.entry((task_id.to_string(), idx)).or_default();
+        info.active = registered;
+        info.detail = Some(detail);
+    }
+
+    /// A task's global shortcut was pressed.
+    pub fn fire_hotkey(&self, task_id: &str, idx: usize) {
+        let Ok(Some(task)) = self.inner.db.get_task(task_id) else { return };
+        if !task.enabled {
+            return;
+        }
+        {
+            let mut m = self.inner.monitors.lock().unwrap_or_else(|e| e.into_inner());
+            m.entry((task_id.to_string(), idx)).or_default().last_fired_at = Some(Utc::now());
+        }
+        let ctx = RunContext { source: "hotkey".into(), ..Default::default() };
+        self.fire_event(&task, "hotkey", ctx);
+    }
+
     /// Fire a task from an event trigger (used by monitors).
     pub(crate) fn fire_event(&self, task: &Task, source: &str, ctx: RunContext) {
         if self.inner.settings().paused {

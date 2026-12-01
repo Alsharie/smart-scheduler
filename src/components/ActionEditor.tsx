@@ -1,6 +1,7 @@
 import { AlertTriangle } from "lucide-react";
+import { toast } from "sonner";
 import { useSettings, useTasks } from "../lib/queries";
-import { actionMeta, isWindows } from "../lib/catalog";
+import { COMPARE_TEXT, actionMeta, isWindows } from "../lib/catalog";
 import type { Action, Check, Condition, Step } from "../lib/types";
 import { PathInput, VARIABLES_HINT } from "./PathInput";
 import { SystemOpFields } from "./SystemOpFields";
@@ -222,6 +223,47 @@ export function ActionFields({ action, onChange, currentTaskId }: { action: Acti
           })()}
         </div>
       );
+    case "httpRequest": {
+      const hasBody = action.method !== "GET" && action.method !== "HEAD";
+      return (
+        <div className="space-y-3">
+          <div className="flex gap-2">
+            <Field label="Method" className="w-32">
+              <Select value={action.method} onChange={(e) => set({ method: e.target.value as "GET" })}>
+                {["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"].map((m) => (
+                  <option key={m}>{m}</option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Address" className="flex-1">
+              <Input mono value={action.url} onChange={(e) => set({ url: e.target.value })} placeholder="https://api.example.com/items" />
+            </Field>
+          </div>
+          <Field label="Headers" hint="One per line. Use {{secret:NAME}} for tokens saved in Settings → Secrets; they're hidden in logs.">
+            <TextArea mono rows={3} value={action.headers} onChange={(e) => set({ headers: e.target.value })} placeholder={"Authorization: Bearer {{secret:API_TOKEN}}\nAccept: application/json"} />
+          </Field>
+          {hasBody && (
+            <Field label="Body" hint="JSON bodies get a Content-Type header automatically. Variables work here too.">
+              <TextArea mono rows={5} value={action.body} onChange={(e) => set({ body: e.target.value })} placeholder={'{"text": "Backup finished at {{time}}"}'} />
+            </Field>
+          )}
+          <div className="flex flex-wrap items-end gap-4">
+            <Field label="Give up after" className="w-36">
+              <NumberInput min={1} max={3600} suffix="sec" value={action.timeoutSecs} onChange={(timeoutSecs) => set({ timeoutSecs })} />
+            </Field>
+            <div className="pb-2.5">
+              <Checkbox checked={action.failOnErrorStatus} onChange={(failOnErrorStatus) => set({ failOnErrorStatus })}>
+                Fail the step on error responses (4xx/5xx)
+              </Checkbox>
+            </div>
+          </div>
+          <Field label="Save the response to a file" hint="Optional.">
+            <Input mono value={action.saveTo} onChange={(e) => set({ saveTo: e.target.value })} placeholder="D:\Reports\data-{{date}}.json" />
+          </Field>
+          {perms && !perms.network && <Warning>Web requests are turned off in Settings → Permissions. This step will be blocked.</Warning>}
+        </div>
+      );
+    }
     case "wait":
       return (
         <Field label="Wait for" className="w-48">
@@ -289,6 +331,7 @@ const CHECKS: { type: Check["type"]; label: string; make: () => Check }[] = [
   { type: "timeBetween", label: "The time is between", make: () => ({ type: "timeBetween", start: "09:00:00", end: "17:00:00" }) },
   { type: "dayOfWeek", label: "Today is one of", make: () => ({ type: "dayOfWeek", days: [1, 2, 3, 4, 5] }) },
   { type: "previousStepSucceeded", label: "The previous step succeeded", make: () => ({ type: "previousStepSucceeded" }) },
+  { type: "compare", label: "A value matches…", make: () => ({ type: "compare", left: "{{prev.status}}", op: "equals", right: "200" }) },
 ];
 
 export function ConditionEditor({ condition, onChange }: { condition: Condition | null; onChange: (c: Condition | null) => void }) {
@@ -335,14 +378,85 @@ export function ConditionEditor({ condition, onChange }: { condition: Condition 
             </div>
           )}
           {condition.type === "dayOfWeek" && <DayPicker days={condition.days} onChange={(days) => onChange({ ...condition, days })} />}
+          {condition.type === "compare" && (
+            <div className="space-y-2">
+              <Input mono value={condition.left} onChange={(e) => onChange({ ...condition, left: e.target.value })} placeholder="{{step1.status}}" aria-label="Value" />
+              <div className="grid grid-cols-[minmax(0,170px)_minmax(0,1fr)] gap-2">
+                <Select value={condition.op} onChange={(e) => onChange({ ...condition, op: e.target.value as "equals" })} aria-label="Comparison">
+                  {Object.entries(COMPARE_TEXT).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </Select>
+                {condition.op !== "isEmpty" && condition.op !== "isNotEmpty" ? (
+                  <Input mono value={condition.right} onChange={(e) => onChange({ ...condition, right: e.target.value })} placeholder="200" aria-label="Compare with" />
+                ) : (
+                  <span />
+                )}
+              </div>
+              <p className="text-[12px] text-ink-3">Numbers compare as numbers; “contains” ignores upper/lower case.</p>
+            </div>
+          )}
         </div>
       )}
     </div>
   );
 }
 
+/** Clickable list of earlier steps' results, copied as {{stepN.…}} on click. */
+function EarlierResults({ index, steps }: { index: number; steps: Step[] }) {
+  if (index === 0) return null;
+  const isShell = steps[index]?.action.type === "runCommand";
+  const copy = (text: string) => {
+    navigator.clipboard?.writeText(text);
+    toast.success(`Copied ${text}`);
+  };
+  return (
+    <details className="group rounded-lg bg-sunken px-3.5 py-2.5">
+      <summary className="cursor-pointer text-[12.5px] font-semibold text-ink-2 select-none">Use results from earlier steps</summary>
+      <div className="mt-2 space-y-1.5">
+        {steps.slice(0, index).map((s, i) => {
+          const n = i + 1;
+          const isHttp = s.action.type === "httpRequest";
+          const vars = [`{{step${n}.output}}`, ...(isHttp ? [`{{step${n}.status}}`, `{{step${n}.json.field}}`] : []), ...(s.action.type === "runCommand" || s.action.type === "runScript" ? [`{{step${n}.exitCode}}`] : [])];
+          return (
+            <div key={s.id} className="flex flex-wrap items-center gap-1.5 text-[12px]">
+              <span className="w-28 truncate text-ink-2">
+                {n}. {s.name || actionMeta(s.action).label}
+              </span>
+              {vars.map((v) => (
+                <button key={v} type="button" onClick={() => copy(v)} className="code rounded bg-panel px-1.5 py-0.5 text-[11.5px] text-ink hover:text-signal-text" title="Copy">
+                  {v}
+                </button>
+              ))}
+            </div>
+          );
+        })}
+        <p className="pt-1 text-[11.5px] text-ink-3">
+          {isShell
+            ? "In commands these become environment variables (e.g. $env:SS_VAR_1), so their content is never run as code."
+            : "Also available: {{prev.output}} for the step right before this one."}
+        </p>
+      </div>
+    </details>
+  );
+}
+
 /** Full editor for one step: name, action fields, condition, error handling. */
-export function StepEditor({ step, onChange, currentTaskId }: { step: Step; onChange: (s: Step) => void; currentTaskId?: string }) {
+export function StepEditor({
+  step,
+  onChange,
+  currentTaskId,
+  index = 0,
+  steps = [],
+}: {
+  step: Step;
+  onChange: (s: Step) => void;
+  currentTaskId?: string;
+  index?: number;
+  steps?: Step[];
+}) {
   const meta = actionMeta(step.action);
   return (
     <div className="space-y-5">
@@ -350,6 +464,7 @@ export function StepEditor({ step, onChange, currentTaskId }: { step: Step; onCh
         <Input value={step.name} onChange={(e) => onChange({ ...step, name: e.target.value })} placeholder={meta.label} />
       </Field>
       <ActionFields action={step.action} onChange={(action) => onChange({ ...step, action })} currentTaskId={currentTaskId} />
+      <EarlierResults index={index} steps={steps} />
       <div className="border-t border-line pt-4">
         <ConditionEditor condition={step.condition} onChange={(condition) => onChange({ ...step, condition })} />
       </div>

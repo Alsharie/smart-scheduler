@@ -31,7 +31,15 @@ export type Trigger =
       sustainSecs: number;
       cooldownSecs: number;
       disk: string;
-    };
+    }
+  | { type: "hotkey"; accelerator: string }
+  | { type: "network"; event: NetworkEvent; ssid: string }
+  | { type: "power"; event: PowerEvent; threshold: number };
+
+export type NetworkEvent = "wifiConnected" | "wifiDisconnected" | "online" | "offline";
+export type PowerEvent = "pluggedIn" | "unplugged" | "batteryBelow";
+export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD";
+export type CompareOp = "equals" | "notEquals" | "contains" | "notContains" | "greaterThan" | "lessThan" | "isEmpty" | "isNotEmpty";
 
 export type TriggerType = Trigger["type"];
 
@@ -56,7 +64,17 @@ export type Action =
   | { type: "runTask"; taskId: string }
   | { type: "service"; name: string; operation: ServiceOperation }
   | { type: "wait"; seconds: number }
-  | { type: "system"; op: SystemOp };
+  | { type: "system"; op: SystemOp }
+  | {
+      type: "httpRequest";
+      method: HttpMethod;
+      url: string;
+      headers: string;
+      body: string;
+      timeoutSecs: number;
+      failOnErrorStatus: boolean;
+      saveTo: string;
+    };
 
 /** Prebuilt system actions (crates/scheduler-core/src/model.rs → SystemOp). */
 export type SystemOp =
@@ -97,7 +115,8 @@ export type Check =
   | { type: "pathExists"; path: string }
   | { type: "timeBetween"; start: NaiveTime; end: NaiveTime }
   | { type: "dayOfWeek"; days: number[] }
-  | { type: "previousStepSucceeded" };
+  | { type: "previousStepSucceeded" }
+  | { type: "compare"; left: string; op: CompareOp; right: string };
 
 export type Condition = Check & { negate: boolean };
 
@@ -192,6 +211,7 @@ export interface Permissions {
   delete: boolean;
   services: boolean;
   system: boolean;
+  network: boolean;
   approvedServices: string[];
   powershellBypass: boolean;
 }

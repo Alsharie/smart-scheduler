@@ -122,6 +122,23 @@ pub enum Comparison {
     Below,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum NetworkEvent {
+    WifiConnected,
+    WifiDisconnected,
+    Online,
+    Offline,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum PowerEvent {
+    PluggedIn,
+    Unplugged,
+    BatteryBelow,
+}
+
 /// When a task runs. Days of week use 0 = Sunday … 6 = Saturday.
 /// Times (`HH:MM`) are wall-clock local time.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -180,6 +197,25 @@ pub enum Trigger {
         #[serde(default)]
         disk: String,
     },
+    /// A global keyboard shortcut, e.g. `Ctrl+Alt+K`.
+    Hotkey { accelerator: String },
+    /// Wi-Fi joined/left (optionally a specific network) or internet up/down.
+    Network {
+        event: NetworkEvent,
+        /// Wi-Fi network name; empty = any network.
+        #[serde(default)]
+        ssid: String,
+    },
+    /// Charger plugged in/unplugged, or battery dropping below a level.
+    Power {
+        event: PowerEvent,
+        #[serde(default = "default_battery_threshold")]
+        threshold: u8,
+    },
+}
+
+fn default_battery_threshold() -> u8 {
+    20
 }
 
 fn any_file_event() -> FileEventKind {
@@ -211,6 +247,9 @@ impl Trigger {
                 | Trigger::ProcessStopped { .. }
                 | Trigger::FileChanged { .. }
                 | Trigger::SystemCondition { .. }
+                | Trigger::Hotkey { .. }
+                | Trigger::Network { .. }
+                | Trigger::Power { .. }
         )
     }
 }
@@ -345,6 +384,52 @@ pub enum Action {
     Wait { seconds: u32 },
     /// A prebuilt system action (power, sound, display, maintenance, …).
     System { op: SystemOp },
+    /// Call a web API or webhook.
+    HttpRequest {
+        method: HttpMethod,
+        url: String,
+        /// One `Name: value` per line.
+        #[serde(default)]
+        headers: String,
+        #[serde(default)]
+        body: String,
+        #[serde(default = "default_http_timeout")]
+        timeout_secs: u32,
+        /// Treat 4xx/5xx responses as a failed step.
+        #[serde(default = "yes")]
+        fail_on_error_status: bool,
+        /// Optional file to save the response body to.
+        #[serde(default)]
+        save_to: String,
+    },
+}
+
+fn default_http_timeout() -> u32 {
+    30
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum HttpMethod {
+    Get,
+    Post,
+    Put,
+    Patch,
+    Delete,
+    Head,
+}
+
+impl HttpMethod {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            HttpMethod::Get => "GET",
+            HttpMethod::Post => "POST",
+            HttpMethod::Put => "PUT",
+            HttpMethod::Patch => "PATCH",
+            HttpMethod::Delete => "DELETE",
+            HttpMethod::Head => "HEAD",
+        }
+    }
 }
 
 /// Prebuilt actions that need no commands or scripts.
@@ -470,6 +555,7 @@ pub enum PermissionKind {
     Delete,
     Services,
     System,
+    Network,
     None,
 }
 
@@ -487,6 +573,7 @@ impl Action {
             Action::DeletePath { .. } => PermissionKind::Delete,
             Action::Service { .. } => PermissionKind::Services,
             Action::System { op } => op.permission(),
+            Action::HttpRequest { .. } => PermissionKind::Network,
             Action::OpenUrl { .. }
             | Action::Notify { .. }
             | Action::PlaySound { .. }
@@ -523,6 +610,7 @@ impl Action {
             Action::Service { name, operation } => format!("{operation:?} service {name}"),
             Action::Wait { seconds } => format!("Wait {seconds}s"),
             Action::System { op } => op.describe(),
+            Action::HttpRequest { method, url, .. } => format!("{} {url}", method.as_str()),
         }
     }
 }
@@ -545,6 +633,21 @@ pub enum Check {
     TimeBetween { start: NaiveTime, end: NaiveTime },
     DayOfWeek { days: Vec<u8> },
     PreviousStepSucceeded,
+    /// Compare two values; either side may use variables like `{{step1.status}}`.
+    Compare { left: String, op: CompareOp, right: String },
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum CompareOp {
+    Equals,
+    NotEquals,
+    Contains,
+    NotContains,
+    GreaterThan,
+    LessThan,
+    IsEmpty,
+    IsNotEmpty,
 }
 
 // ---------------------------------------------------------------------------
@@ -692,6 +795,8 @@ pub struct Permissions {
     pub services: bool,
     /// Power, sound, display, theme and network actions.
     pub system: bool,
+    /// Web requests (APIs, webhooks).
+    pub network: bool,
     /// Service names that automations may start/stop.
     pub approved_services: Vec<String>,
     /// Pass `-ExecutionPolicy Bypass` when running .ps1 scripts (this process only).
@@ -708,6 +813,7 @@ impl Default for Permissions {
             delete: true,
             services: false,
             system: true,
+            network: true,
             approved_services: vec![],
             powershell_bypass: false,
         }
@@ -724,6 +830,7 @@ impl Permissions {
             PermissionKind::Delete => self.delete,
             PermissionKind::Services => self.services,
             PermissionKind::System => self.system,
+            PermissionKind::Network => self.network,
             PermissionKind::None => true,
         }
     }
