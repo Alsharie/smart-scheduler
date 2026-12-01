@@ -229,3 +229,7 @@ Secrets already work through the Keychain and the Secret Service via the `keyrin
 `%APPDATA%\com.smartlife.scheduler\scheduler.db` (SQLite). History is pruned after the
 retention period (default 30 days). Backups (Settings → Data) are JSON files with tasks and
 settings. Restored and imported tasks need approval before they run.
+
+## License
+
+[MIT](LICENSE)

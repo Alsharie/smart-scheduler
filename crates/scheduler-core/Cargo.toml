@@ -3,6 +3,7 @@ name = "scheduler-core"
 description = "Scheduling, automation and OS integration engine for Smart Scheduler (UI-independent)"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 anyhow = "1"
