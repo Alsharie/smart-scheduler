@@ -1,21 +1,127 @@
 # Smart Scheduler
 
-A desktop automation app for Windows: schedule tasks, react to system events, and run
-real actions on the computer, with a visual workflow builder, full execution history,
-and safety rails. Built with **Tauri 2 + React + TypeScript** on a **Rust** engine with
-**SQLite** storage.
+**Desktop automation for Windows.** Smart Scheduler runs real actions on your PC. A task
+can start on a schedule, when something happens (a USB drive is plugged in, a file
+appears, the PC wakes up), or from a keyboard shortcut. Workflows are built visually, every
+run is recorded in detail, and safety rails stop anything from running before you've approved it.
 
-## Running it
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dashboard-dark.png">
+  <img alt="Smart Scheduler dashboard: a timeline of today's runs, a running task, and activity statistics" src="docs/screenshots/dashboard.png">
+</picture>
 
-```sh
-npm install
-npm run tauri dev      # develop (hot reload)
-npm run tauri build    # installer → target/release/bundle/{nsis,msi}
-cargo test -p scheduler-core   # engine tests (real commands, files, schedules, triggers)
-```
+Built with **Tauri 2 + React + TypeScript** on a **Rust** engine with **SQLite** storage.
+Windows today; macOS and Linux are planned ([what's left](#porting-to-macos-and-linux)).
 
-Opening `http://localhost:1420` in a normal browser while `npm run dev` runs shows the UI
-with sample data (Tauri's IPC mock, `src/dev/mockBackend.ts`). It is never loaded in the app.
+- **Schedules and events.** Once, every N minutes, daily, weekly, monthly, cron, at sign-in.
+  Or react to hotkeys, Wi-Fi changes, the charger, USB drives, lock/sleep/wake, apps
+  starting, folder changes and CPU/memory/disk/idle conditions.
+- **Visual workflows.** Chain steps with conditions, retries, *If / otherwise*, *For each*,
+  questions to the user, and results passed from one step to the next.
+- **27 ready-made actions.** Lock, sleep, shut down with a countdown, set the volume, dark mode,
+  empty the Recycle Bin, connect to Wi-Fi, take a screenshot. No scripting needed.
+- **Safe by default.** A task runs only once you've approved its exact steps. Every kind
+  of action has its own permission. System folders are protected. One Emergency stop
+  halts everything.
+- **Runs in the background.** It lives in the tray, starts with Windows, catches up on
+  missed schedules, and keeps a full history of every run.
+
+## Contents
+
+- [A tour](#a-tour)
+- [Getting started](#getting-started)
+- [Triggers](#triggers)
+- [Steps, web requests and variables](#steps-web-requests-and-variables)
+- [Questions, branches and loops](#questions-branches-and-loops)
+- [Prebuilt actions](#prebuilt-actions)
+- [Quick launcher](#quick-launcher)
+- [Security model](#security-model)
+- [Background operation and reliability](#background-operation-and-reliability)
+- [Updates](#updates)
+- [Limitations](#limitations)
+- [Development](#development) · [Releases](#publishing-a-release) · [Architecture](#architecture) · [Porting](#porting-to-macos-and-linux)
+- [Data and logs](#data-and-logs)
+
+## A tour
+
+*Screenshots use the built-in sample data.*
+
+### Scheduled tasks
+
+Everything the PC does on its own, with each task's trigger, last result and next run.
+You can filter by on/off, *Needs approval* and *Failing*. Tasks can be run, edited,
+duplicated or exported from here.
+
+![Scheduled tasks list with filters, run status and next run times](docs/screenshots/tasks.png)
+
+### Workflow builder
+
+Steps run from top to bottom. Drag the handle to reorder, hover between steps to insert one,
+and select a step to edit it on the right. *If / otherwise* and *For each* blocks hold their
+own nested steps.
+
+![Workflow builder: a question step, an If/otherwise branch with nested steps, and the step editor](docs/screenshots/workflow-builder.png)
+
+### Review and approve
+
+Before a task can run on its own, you review exactly what it will do. Each step is
+labelled with its risk ("Changes files", "Runs a program or code"). If the steps change
+later, the task stops until you approve it again.
+
+![Review step listing each action with its risk level before approval](docs/screenshots/approval-review.png)
+
+### Event triggers
+
+Live status for every event-based automation, such as "Listening" or "Watching
+C:\Users\you\Downloads", plus everything that can start one.
+
+![Event triggers page with live listener status and the available trigger types](docs/screenshots/triggers.png)
+
+### Action library
+
+Ready-made actions that need no commands or scripts. Run one now, schedule it with one
+click, or add it as a step in a workflow.
+
+![Action library with power, session and sound actions](docs/screenshots/action-library.png)
+
+### Execution history
+
+Every run with each step's result, output, retries and timing. Search also looks inside
+step messages and command output.
+
+![Run details for a failed backup: error, retry attempt, and the step's output](docs/screenshots/history.png)
+
+### Quick launcher and questions
+
+<table>
+  <tr>
+    <td width="58%"><img alt="Quick launcher listing tasks to run" src="docs/screenshots/launcher.png"></td>
+    <td width="42%"><img alt="An Ask me question window with three answer buttons and a countdown" src="docs/screenshots/ask-me.png"></td>
+  </tr>
+  <tr>
+    <td><b>Ctrl+Alt+Space</b> anywhere: type, press Enter, done.</td>
+    <td><b>Ask me</b> steps pause a run for your answer. Here the default is chosen in 1:59.</td>
+  </tr>
+</table>
+
+### Updates
+
+New versions are checked daily and installed only when you choose, after the
+signature is verified.
+
+![Settings, Updates: version 0.2.0 available with release notes and an Install and restart button](docs/screenshots/settings-updates.png)
+
+## Getting started
+
+**Using it:** run the installer (`SmartScheduler_<version>_x64-setup.exe`, or the
+`.msi`). Smart Scheduler opens and adds itself to the tray and to Windows sign-in. Then:
+
+1. **Create automation** → name it, choose *When* (a schedule or an event), add *Steps*.
+2. Check the **Review** page and approve. The task now runs on its own.
+3. Watch it in **Execution history**. Closing the window keeps it running in the tray;
+   **Quit** is in the tray menu.
+
+**Building it:** see [Development](#development).
 
 ## Triggers
 
@@ -38,10 +144,16 @@ Event triggers:
   `screen locked`, `screen unlocked`, `going to sleep` or `woke from sleep`. Windows
   allows only a moment before sleeping, so "goes to sleep" suits quick steps.
 - **Programs.** An app starts or exits.
-- **Folders.** A file appears, changes or is deleted.
+- **Folders.** A file appears, changes or is deleted. Steps get `{{file}}`.
 - **System conditions.** CPU, memory, free disk space or idle time.
 
-## Web requests and step results
+## Steps, web requests and variables
+
+Steps can open apps and URLs, close apps, run PowerShell / Command Prompt / bash
+commands and scripts, create, copy, move, rename, delete, zip and unzip files and folders,
+show notifications, play sounds, wait, send web requests, start or stop allowed services,
+run another task, and run any [prebuilt action](#prebuilt-actions). Each step can have a condition ("Only run this step
+if…"), retries, a timeout, and "continue on error".
 
 **Send a web request** calls any API or webhook (GET/POST/PUT/PATCH/DELETE/HEAD) with
 headers and a body. JSON bodies get their `Content-Type` automatically. The response
@@ -57,6 +169,7 @@ Every step's result is available to the steps after it:
 | `{{step1.json.data.items.0.name}}` | a field from a JSON output |
 | `{{prev.…}}` | the same, for the step right before |
 | `{{secret:NAME}}` | a saved secret (web requests only; redacted in logs) |
+| `{{date}}`, `{{time}}`, `{{task}}`, `%ENV%` | the current date and time, the task's name, environment variables |
 
 The **"A value matches…"** condition compares values (equals, contains, greater than,
 is empty…). For example, "notify me only if `{{step1.status}}` does not equal 200".
@@ -92,14 +205,6 @@ similar environment variables.
   files unless Replace is on, and refuses entries that would escape the destination
   folder ("zip slip").
 
-## Quick launcher
-
-Press **Ctrl+Alt+Space** (change it in Settings → Safety) anywhere to open a search box.
-Type part of a task or action name and press Enter: tasks run (unapproved ones open the
-editor), prebuilt actions run as quick actions, and app commands open pages, pause or
-stop everything. Disruptive actions (shut down, sign out, Emergency stop…) need a second
-Enter. `volume 40` sets the volume to 40%. The launcher hides when it loses focus.
-
 ## Prebuilt actions
 
 The **Action library** page lists ready-made actions that need no commands or scripts.
@@ -124,7 +229,135 @@ and **Emergency stop also aborts a pending shutdown**. They're governed by the
 need "Delete files". Quick runs from the library appear in Execution history as
 "Quick action: …".
 
-## Architecture
+## Quick launcher
+
+Press **Ctrl+Alt+Space** (change it in Settings → Safety) anywhere to open a search box.
+Type part of a task or action name and press Enter: tasks run (unapproved ones open the
+editor), prebuilt actions run as quick actions, and app commands open pages, pause or
+stop everything. Disruptive actions (shut down, sign out, Emergency stop…) need a second
+Enter. `volume 40` sets the volume to 40%. The launcher hides when it loses focus.
+
+## Security model
+
+- **Approval.** Every task carries a SHA-256 fingerprint of the exact steps you approved
+  in the review screen. If the steps change (edit, import, restore, or tampering with the
+  database), the task stops running until you approve again. Exported files never carry
+  approval.
+- **Permissions** (Settings → Safety): apps, commands, scripts, file changes, deletion,
+  web requests, system actions and services can each be turned off. Blocked steps fail
+  with a message pointing to the setting.
+- **Protected paths.** Drive roots, `Windows`, `Program Files`, `ProgramData`, your profile
+  folder and its main folders, and the app's own data can never be deleted, moved or
+  overwritten. Deletes go to the Recycle Bin unless a step explicitly says otherwise.
+- **URLs.** Only http, https, mailto and ftp addresses can be opened (no `file:` or
+  custom protocol handlers).
+- **Services.** Only services on an explicit allowlist can be started or stopped. Elevation
+  uses the normal UAC prompt; nothing bypasses it. Service names are validated and passed
+  through a fixed command template.
+- **PowerShell.** `.ps1` scripts follow the machine's execution policy unless you opt in
+  to bypassing it for Smart Scheduler's own scripts.
+- **Secrets** live in Windows Credential Manager, are passed to commands as
+  `SECRET_<NAME>` environment variables, and are redacted from captured output.
+- **Emergency stop** (sidebar, tray, or global hotkey `Ctrl+Alt+Shift+X`) cancels every
+  run, kills the process trees they started, and pauses all automations.
+- **Updates** are verified against a signing key before they install (see [Updates](#updates)).
+
+## Background operation and reliability
+
+Closing the window only hides it; the engine keeps running in the tray until you choose
+**Quit**. The app registers itself to start at sign-in (`--autostart`, starts hidden), so
+schedules survive reboots. A single-instance guard ensures two engines can never run the
+same schedule.
+
+- `next_run_at` is advanced *before* a run starts, so a tick can't fire twice.
+- An overlap guard skips a new run while the previous one is in progress (configurable).
+- Runs left "running" by a crash or power loss are marked *interrupted* on the next start.
+- Missed schedules (PC off or asleep) either run once on wake or are logged as missed,
+  per task.
+- The scheduler sleeps at most 30 s, so clock jumps after sleep or hibernate are noticed.
+- A task this version can't read (for example one saved by a newer version) is never
+  emptied or overwritten: it's marked "Can't be read", won't run, and is left out of
+  exports and backups (and kept on restore) until the app is updated or the task is deleted.
+- UI errors are caught per page (the rest of the app keeps working) and written to the
+  [log file](#data-and-logs) together with engine warnings and crashes.
+
+## Updates
+
+The app checks GitHub Releases for a new version a minute after startup and then once a
+day, unless Settings → Updates says not to. A new version shows a notification and an
+"Update available" item in the sidebar. Nothing installs until you choose **Install and
+restart**; running automations are then stopped cleanly before the installer starts.
+
+Every update is verified against the public key in `src-tauri/tauri.conf.json`
+(`plugins.updater.pubkey`) before it's installed. The signature must also name the
+version being offered (`requireSignedVersion`), so an old signed build can't be replayed
+as a new one.
+
+## Limitations
+
+- **Runs while you're signed in.** The engine is a per-user tray agent. A Windows
+  *service* can't open apps or show notifications on your desktop (session 0 isolation), so
+  "at system startup" means "when Smart Scheduler starts within 10 minutes of boot", i.e.
+  at your sign-in.
+- Network triggers check every ~6 seconds; power, drive and process triggers every 2 seconds,
+  so very short-lived processes can be missed.
+- Phones connected over MTP don't get a drive letter, so they don't fire drive triggers.
+- Shortcuts that Windows reserves (e.g. `Win+L`) or another app already owns can't be
+  registered. The Event triggers page says so.
+- Folder triggers fire after the folder has been quiet for 1.5 seconds, and are capped at
+  12 firings per minute to protect against loops.
+- During `tauri dev`, Windows shows notifications as coming from PowerShell; installed
+  builds use the app's own name.
+- Sleep and hibernate runs finish when the PC wakes up. If hibernation is disabled on
+  the PC (`powercfg /hibernate off`), Windows may refuse to hibernate.
+- "Connect to Wi-Fi" only works for networks this PC has joined before (saved profiles).
+- Closing an app gracefully (`taskkill` without `/F`) only works for programs with windows;
+  console programs need **Force close**.
+- The installers aren't code-signed yet, so Windows SmartScreen warns on first install.
+
+## Development
+
+Requirements: Node.js 20.19 or newer, Rust (stable, MSVC toolchain) and the
+[Tauri prerequisites](https://tauri.app/start/prerequisites/) for Windows.
+
+```sh
+npm install
+npm run tauri dev              # the app with hot reload
+cargo test -p scheduler-core   # engine tests (real commands, files, schedules, triggers)
+npm run release                # signed installers + update feed → release/v<version>/
+```
+
+**UI preview in a browser.** While `npm run dev` runs, `http://localhost:1420` shows the
+UI with sample data (Tauri's IPC mock, `src/dev/mockBackend.ts`; never loaded in the app).
+Add `?window=launcher` or `?window=prompt-demo` to see the popup windows.
+
+**Screenshots** in `docs/screenshots/` come from that preview:
+
+```sh
+pip install playwright pillow && python -m playwright install chromium   # once
+python scripts/screenshots.py              # all, or name some: python scripts/screenshots.py tasks history
+```
+
+### Publishing a release
+
+```sh
+npm run release -- 0.2.0 --notes "What changed"   # sets the version everywhere and builds
+```
+
+This writes `release/v0.2.0/` with both installers and `latest.json`. Create a GitHub
+release tagged `v0.2.0` and attach all three files (or add `--publish` if the GitHub
+CLI is installed). Release notes can also go in `release-notes/0.2.0.md`. The releases
+must be downloadable without signing in, so the repository holding them has to be public.
+The update address is `plugins.updater.endpoints` in `src-tauri/tauri.conf.json`.
+
+The updater's private key is **not** in the repo: it lives at
+`%USERPROFILE%\.tauri\smart-scheduler-updater.key` (or `TAURI_SIGNING_PRIVATE_KEY`).
+Keep a backup of it somewhere safe (a password manager). If it's lost, installed copies
+can never update again. If it leaks, anyone can build an update they will accept.
+A plain `npm run tauri build` needs the key too (`createUpdaterArtifacts` is on), since
+every installer is also an update package.
+
+### Architecture
 
 ```
 ┌────────────── Smart Scheduler process (per-user, tray agent) ──────────────┐
@@ -132,6 +365,7 @@ need "Delete files". Quick runs from the library appear in Execution history as
 │  React UI (src/)  ──IPC commands──▶  Tauri shell (src-tauri/)              │
 │        ▲                              tray · autostart · single instance   │
 │        └──── "engine-changed" events ─ emergency hotkey · notifications    │
+│                                       updater · log file                   │
 │                                              │                             │
 │                                              ▼                             │
 │  scheduler-core (crates/scheduler-core) — no UI dependencies, own runtime  │
@@ -148,67 +382,14 @@ need "Delete files". Quick runs from the library appear in Execution history as
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
-**Background operation.** Closing the window only hides it; the engine keeps running in
-the tray until you choose **Quit**. The app registers itself to start at sign-in (`--autostart`,
-starts hidden), so schedules survive reboots. A single-instance guard ensures two engines
-can never run the same schedule.
+| Folder | What's there |
+|---|---|
+| `crates/scheduler-core/` | the engine: everything that schedules and runs tasks, with its own tests |
+| `src-tauri/` | the desktop shell: windows, tray, hotkeys, IPC commands, updater, logging |
+| `src/` | the React UI (`pages/`, `components/`, `windows/` for the launcher and questions) |
+| `scripts/` | `release.mjs` (signed builds + update feed), `screenshots.py` |
 
-**Reliability.**
-- `next_run_at` is advanced *before* a run starts, so a tick can't fire twice.
-- An overlap guard skips a new run while the previous one is in progress (configurable).
-- Runs left "running" by a crash or power loss are marked *interrupted* on the next start.
-- Missed schedules (PC off or asleep) either run once on wake or are logged as missed,
-  per task.
-- The scheduler sleeps at most 30 s, so clock jumps after sleep or hibernate are noticed.
-- A task this version can't read (for example one saved by a newer version) is never
-  emptied or overwritten: it's marked "Can't be read", won't run, and is left out of
-  exports and backups (and kept on restore) until the app is updated or the task is deleted.
-
-## Security model
-
-- **Approval.** Every task carries a SHA-256 fingerprint of the exact steps you approved
-  in the review screen. If the steps change (edit, import, restore, or tampering with the
-  database), the task stops running until you approve again. Exported files never carry
-  approval.
-- **Permissions** (Settings → Safety): apps, commands, scripts, file changes, deletion,
-  web requests, system actions and services can each be turned off. Blocked steps fail with a message pointing to the setting.
-- **Protected paths.** Drive roots, `Windows`, `Program Files`, `ProgramData`, your profile
-  folder and its main folders, and the app's own data can never be deleted, moved or
-  overwritten. Deletes go to the Recycle Bin unless a step explicitly says otherwise.
-- **URLs.** Only http, https, mailto and ftp addresses can be opened (no `file:` or
-  custom protocol handlers).
-- **Services.** Only services on an explicit allowlist can be started or stopped. Elevation
-  uses the normal UAC prompt; nothing bypasses it. Service names are validated and passed
-  through a fixed command template.
-- **PowerShell.** `.ps1` scripts follow the machine's execution policy unless you opt in
-  to bypassing it for Smart Scheduler's own scripts.
-- **Secrets** live in Windows Credential Manager, are passed to commands as
-  `SECRET_<NAME>` environment variables, and are redacted from captured output.
-- **Emergency stop** (sidebar, tray, or global hotkey `Ctrl+Alt+Shift+X`) cancels every
-  run, kills the process trees they started, and pauses all automations.
-
-## Limitations (honest list)
-
-- **Runs while you're signed in.** The engine is a per-user tray agent. A Windows
-  *service* can't open apps or show notifications on your desktop (session 0 isolation), so
-  "at system startup" means "when Smart Scheduler starts within 10 minutes of boot", i.e.
-  at your sign-in.
-- Network triggers check every ~6 seconds, power, drive and process triggers every 2 seconds.
-- Phones connected over MTP don't get a drive letter, so they don't fire drive triggers.
-- Shortcuts that Windows reserves (e.g. `Win+L`) or another app already owns can't be
-  registered. The Event triggers page says so.
-- Process triggers poll every 2 seconds, so very short-lived processes can be missed.
-- Folder triggers fire after the folder has been quiet for 1.5 seconds, and are capped at
-  12 firings per minute to protect against loops.
-- During `tauri dev`, Windows shows notifications as coming from PowerShell; installed
-  builds use the app's own name.
-- Sleep and hibernate runs finish when the PC wakes up. If hibernation is disabled on
-  the PC (`powercfg /hibernate off`), Windows may refuse to hibernate.
-- "Connect to Wi-Fi" only works for networks this PC has joined before (saved profiles).
-- Closing an app gracefully (`taskkill` without `/F`) only works for programs with windows;
-  console programs need **Force close**.
-
-## Porting to macOS and Linux
+### Porting to macOS and Linux
 
 Everything OS-specific is behind `crates/scheduler-core/src/platform/`. `unix.rs` already
 covers opening and closing apps, shells, scripts and process control. What remains:
@@ -227,13 +408,18 @@ covers opening and closing apps, shells, scripts and process control. What remai
 
 Secrets already work through the Keychain and the Secret Service via the `keyring` crate.
 
-## Data
+## Data and logs
 
-`%APPDATA%\com.smartlife.scheduler\scheduler.db` (SQLite). History is pruned after the
-retention period (default 30 days). The log file is
-`%LOCALAPPDATA%\com.smartlife.scheduler\logs\smart-scheduler.log` (2 MB, 5 files kept;
-Settings → Data → Log files); it records engine warnings, crashes and UI errors. Backups (Settings → Data) are JSON files with tasks and
-settings. Restored and imported tasks need approval before they run.
+| What | Where |
+|---|---|
+| Tasks, history, settings | `%APPDATA%\com.smartlife.scheduler\scheduler.db` (SQLite) |
+| Log file | `%LOCALAPPDATA%\com.smartlife.scheduler\logs\smart-scheduler.log` (2 MB, 5 files kept) |
+| Secrets | Windows Credential Manager |
+
+History is pruned after the retention period (default 30 days). The log records engine
+warnings, crashes and UI errors; **Settings → Data → Log files** opens its folder, so
+it's easy to attach to a bug report. Backups (Settings → Data) are JSON files with tasks
+and settings. Restored and imported tasks need approval before they run.
 
 ## License
 
