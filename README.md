@@ -10,6 +10,8 @@ run is recorded in detail, and safety rails stop anything from running before yo
   <img alt="Smart Scheduler dashboard: a timeline of today's runs, a running task, and activity statistics" src="docs/screenshots/dashboard.png">
 </picture>
 
+**[⬇ Download the latest version](../../releases/latest)** for Windows 10 and 11 (64-bit).
+
 Built with **Tauri 2 + React + TypeScript** on a **Rust** engine with **SQLite** storage.
 Windows today; macOS and Linux are planned ([what's left](#porting-to-macos-and-linux)).
 
@@ -29,7 +31,7 @@ Windows today; macOS and Linux are planned ([what's left](#porting-to-macos-and-
 ## Contents
 
 - [A tour](#a-tour)
-- [Getting started](#getting-started)
+- [Install](#install) · [Getting started](#getting-started)
 - [Triggers](#triggers)
 - [Steps, web requests and variables](#steps-web-requests-and-variables)
 - [Questions, branches and loops](#questions-branches-and-loops)
@@ -111,17 +113,29 @@ signature is verified.
 
 ![Settings, Updates: version 0.2.0 available with release notes and an Install and restart button](docs/screenshots/settings-updates.png)
 
-## Getting started
+## Install
 
-**Using it:** run the installer (`SmartScheduler_<version>_x64-setup.exe`, or the
-`.msi`). Smart Scheduler opens and adds itself to the tray and to Windows sign-in. Then:
+1. Open the [latest release](../../releases/latest) and download
+   **`SmartScheduler_<version>_x64-setup.exe`** (the `.msi` is the same app, for IT
+   departments and managed installs).
+2. Run it. The installer doesn't need administrator rights; it installs for your user.
+3. **Windows SmartScreen may say "Windows protected your PC"**, because the installer isn't
+   code-signed yet. Choose **More info → Run anyway**.
+
+Smart Scheduler opens, adds itself to the tray, and starts with Windows from then on
+(Settings → General). New versions install from inside the app (Settings → Updates).
+To uninstall, use **Settings → Apps → Installed apps → Smart Scheduler**; your tasks
+stay in `%APPDATA%\com.smartlife.scheduler` unless you delete that folder.
+
+## Getting started
 
 1. **Create automation** → name it, choose *When* (a schedule or an event), add *Steps*.
 2. Check the **Review** page and approve. The task now runs on its own.
 3. Watch it in **Execution history**. Closing the window keeps it running in the tray;
    **Quit** is in the tray menu.
 
-**Building it:** see [Development](#development).
+**Building it yourself or contributing:** see [Development](#development) and
+[CONTRIBUTING.md](CONTRIBUTING.md). Found a security problem? See [SECURITY.md](SECURITY.md).
 
 ## Triggers
 
@@ -338,17 +352,40 @@ pip install playwright pillow && python -m playwright install chromium   # once
 python scripts/screenshots.py              # all, or name some: python scripts/screenshots.py tasks history
 ```
 
+### Continuous integration
+
+GitHub Actions (`.github/workflows/`):
+
+| Workflow | When | What |
+|---|---|---|
+| **CI** (`ci.yml`) | every push to `main` and every pull request | builds and type-checks the UI, `cargo fmt --check`, Clippy with warnings as errors, all tests, on Windows |
+| **Release** (`release.yml`) | pushing a tag `v1.2.3` | runs the engine tests, builds and signs both installers, writes `latest.json`, and creates a **draft** GitHub release |
+
+Dependabot opens grouped dependency update PRs (weekly for npm and Cargo, monthly for Actions).
+
 ### Publishing a release
 
 ```sh
-npm run release -- 0.2.0 --notes "What changed"   # sets the version everywhere and builds
+npm run bump -- 0.2.0                 # sets the version in package.json, tauri.conf.json, Cargo.toml (+ lockfiles)
+# write release-notes/0.2.0.md: what changed, for users (shown in the app's update screen)
+git commit -am "Release 0.2.0"
+git tag v0.2.0
+git push && git push origin v0.2.0    # the Release workflow takes it from here
 ```
 
-This writes `release/v0.2.0/` with both installers and `latest.json`. Create a GitHub
-release tagged `v0.2.0` and attach all three files (or add `--publish` if the GitHub
-CLI is installed). Release notes can also go in `release-notes/0.2.0.md`. The releases
-must be downloadable without signing in, so the repository holding them has to be public.
-The update address is `plugins.updater.endpoints` in `src-tauri/tauri.conf.json`.
+When the workflow finishes, a draft release `v0.2.0` holds both installers and
+`latest.json`. Installed copies don't see drafts: download the installer, check it, then
+press **Publish release**. From then on, every installed copy finds the update within a day.
+
+One-time setup: add the repository secret **`TAURI_SIGNING_PRIVATE_KEY`** (Settings →
+Secrets and variables → Actions) with the contents of the updater key file. The
+releases must be downloadable without signing in, so the repository has to be public.
+The update address is taken from the repository the workflow runs in, or from
+`plugins.updater.endpoints` in `src-tauri/tauri.conf.json` when that's set.
+
+To build a release on your own PC instead, run `npm run release` (add `--repo owner/name`
+while the endpoint isn't set, and `--publish --draft` to upload it with the GitHub CLI).
+It writes `release/v<version>/` with the same three files.
 
 The updater's private key is **not** in the repo: it lives at
 `%USERPROFILE%\.tauri\smart-scheduler-updater.key` (or `TAURI_SIGNING_PRIVATE_KEY`).

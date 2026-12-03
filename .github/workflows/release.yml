@@ -1,0 +1,54 @@
+# Builds a signed release when a version tag is pushed:
+#
+#   npm run bump -- 0.2.0          # sets the version everywhere
+#   (write release-notes/0.2.0.md)
+#   git commit -am "Release 0.2.0" && git tag v0.2.0 && git push && git push origin v0.2.0
+#
+# The result is a DRAFT GitHub release with both installers and latest.json. Installed
+# copies don't see drafts, so download and test it, then press "Publish release" to ship it.
+#
+# Needs the repository secret TAURI_SIGNING_PRIVATE_KEY: the contents of the updater key
+# (%USERPROFILE%\.tauri\smart-scheduler-updater.key). TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+# is only needed if the key has a password.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and publish draft release
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install UI dependencies
+        run: npm ci
+
+      - name: Engine tests
+        run: cargo test -p scheduler-core --locked
+
+      - name: Build, sign and create the draft release
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release.mjs --ci --publish --draft

@@ -1,0 +1,20 @@
+name: Feature request
+description: A trigger, action or improvement you'd like
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to automate?
+      description: Describe the situation, not only the feature. "When I plug in my camera, I want…"
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could it work?
+  - type: textarea
+    id: workaround
+    attributes:
+      label: What do you do today?
+      description: A workaround, another tool, or nothing.

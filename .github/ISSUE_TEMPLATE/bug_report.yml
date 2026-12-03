@@ -1,0 +1,43 @@
+name: Bug report
+description: Something doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please don't paste passwords, tokens or other secrets. For a
+        security problem, use **Security → Report a vulnerability** instead of an issue.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The task's trigger and steps help a lot (Scheduled tasks → … → Export gives a file you can attach).
+      placeholder: |
+        1. Create a task that…
+        2. …
+  - type: input
+    id: version
+    attributes:
+      label: Smart Scheduler version
+      description: Settings → Updates shows it.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: Windows 11 24H2
+  - type: textarea
+    id: log
+    attributes:
+      label: Log file
+      description: Settings → Data → Log files opens the folder. Attach smart-scheduler.log or paste the relevant lines.
+      render: text

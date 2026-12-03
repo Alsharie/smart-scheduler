@@ -1,18 +1,27 @@
 #!/usr/bin/env node
 // Build a signed release and the files GitHub Releases needs for in-app updates.
 //
-//   npm run release                 build the current version
+//   npm run bump -- 0.2.0           only set the version in package.json, tauri.conf.json and Cargo.toml
+//   npm run release                 build the current version locally
 //   npm run release -- 0.2.0        set the version everywhere, then build
-//   npm run release -- 0.2.0 --notes "What changed"
-//   npm run release -- --publish    also create the GitHub release (needs the GitHub CLI, `gh`)
+//   npm run release -- --notes "What changed" --publish --draft
 //
-// Notes can also come from release-notes/<version>.md.
-// Output: release/v<version>/ with the installers and latest.json. Upload all of it to a
-// GitHub release tagged v<version>; the app's update check reads
-// https://github.com/<owner>/<repo>/releases/latest/download/latest.json.
+// Usually a release is built by GitHub Actions (.github/workflows/release.yml): bump the
+// version, commit, push a tag v<version>, and the workflow runs this script with --ci.
 //
-// The updater private key is read from TAURI_SIGNING_PRIVATE_KEY (key text or path) or
-// from ~/.tauri/smart-scheduler-updater.key. Never commit it.
+// Options:
+//   --notes "text"      release notes (otherwise release-notes/<version>.md, if present)
+//   --repo owner/name   GitHub repository the app looks for updates in (otherwise the
+//                       endpoint in tauri.conf.json, or GITHUB_REPOSITORY in Actions)
+//   --publish           create the GitHub release with the GitHub CLI (gh)
+//   --draft             create it as a draft: installed copies don't see it until you publish it
+//   --ci                for GitHub Actions: the pushed tag must match the version; nothing is changed
+//
+// Output: release/v<version>/ with the installers and latest.json. The app's update check
+// reads https://github.com/<owner>/<repo>/releases/latest/download/latest.json.
+//
+// The updater private key comes from TAURI_SIGNING_PRIVATE_KEY (key text or path) or
+// ~/.tauri/smart-scheduler-updater.key. Never commit it.
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -26,6 +35,7 @@ const paths = {
   conf: join(root, "src-tauri", "tauri.conf.json"),
   cargo: join(root, "Cargo.toml"),
   bundle: join(root, "target", "release", "bundle"),
+  configOverride: join(root, "target", "release-config.json"),
 };
 
 function fail(msg) {
@@ -36,38 +46,18 @@ function fail(msg) {
 // ------------------------------------------------------------------ arguments
 
 const args = process.argv.slice(2);
-let newVersion = null;
-let notes = null;
-let publish = false;
+const opt = { version: null, notes: null, repo: null, publish: false, draft: false, ci: false, bump: false };
 for (let i = 0; i < args.length; i++) {
   const a = args[i];
-  if (a === "--publish") publish = true;
-  else if (a === "--notes") notes = args[++i] ?? fail("--notes needs a value");
-  else if (/^\d+\.\d+\.\d+$/.test(a)) newVersion = a;
+  if (a === "--publish") opt.publish = true;
+  else if (a === "--draft") opt.draft = true;
+  else if (a === "--ci") opt.ci = true;
+  else if (a === "--bump") opt.bump = true;
+  else if (a === "--notes") opt.notes = args[++i] ?? fail("--notes needs a value");
+  else if (a === "--repo") opt.repo = args[++i] ?? fail("--repo needs owner/name");
+  else if (/^\d+\.\d+\.\d+$/.test(a)) opt.version = a;
   else fail(`Unknown argument: ${a}`);
 }
-
-// ------------------------------------------------------------------ update feed
-
-const conf = JSON.parse(readFileSync(paths.conf, "utf8"));
-const endpoint = conf.plugins?.updater?.endpoints?.[0] ?? "";
-const repoMatch = endpoint.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+)\/releases\/latest\/download\/latest\.json$/);
-if (!repoMatch || repoMatch[1] === "OWNER") {
-  fail(`Set plugins.updater.endpoints in src-tauri/tauri.conf.json to
-  https://github.com/<owner>/<repo>/releases/latest/download/latest.json
-(currently: ${endpoint || "missing"})`);
-}
-const [, owner, repo] = repoMatch;
-
-// ------------------------------------------------------------------ signing key
-
-const env = { ...process.env };
-if (!env.TAURI_SIGNING_PRIVATE_KEY) {
-  const keyPath = join(homedir(), ".tauri", "smart-scheduler-updater.key");
-  if (!existsSync(keyPath)) fail(`No updater key: set TAURI_SIGNING_PRIVATE_KEY or create ${keyPath}`);
-  env.TAURI_SIGNING_PRIVATE_KEY = keyPath;
-}
-env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ??= "";
 
 // ------------------------------------------------------------------ versions
 
@@ -83,33 +73,93 @@ function versions() {
 }
 
 function setVersion(v) {
-  const pkg = read(paths.pkg).replace(/("version"\s*:\s*")[^"]+(")/, `$1${v}$2`);
-  writeFileSync(paths.pkg, pkg);
-  const conf = read(paths.conf).replace(/("version"\s*:\s*")[^"]+(")/, `$1${v}$2`);
-  writeFileSync(paths.conf, conf);
+  // npm also updates package-lock.json, which npm ci checks.
+  const npm = spawnSync(`npm version ${v} --no-git-tag-version --allow-same-version`, { cwd: root, shell: true });
+  if (npm.status !== 0) fail(`npm version failed: ${npm.stderr}`);
+  writeFileSync(paths.conf, read(paths.conf).replace(/("version"\s*:\s*")[^"]+(")/, `$1${v}$2`));
   writeFileSync(paths.cargo, read(paths.cargo).replace(cargoVersionRe, `$1${v}$3`));
+  // Keep Cargo.lock in step so CI's --locked builds don't fail.
+  spawnSync("cargo update --workspace --offline", { cwd: root, stdio: "ignore", shell: true });
   console.log(`Version set to ${v} in package.json, tauri.conf.json and Cargo.toml`);
 }
 
-if (newVersion) setVersion(newVersion);
+if (opt.bump) {
+  if (!opt.version) fail("Usage: npm run bump -- <version>, e.g. npm run bump -- 0.2.0");
+  setVersion(opt.version);
+  console.log(`
+Next:
+  1. Write release-notes/${opt.version}.md (what changed, for users)
+  2. git commit -am "Release ${opt.version}"
+  3. git tag v${opt.version} && git push && git push origin v${opt.version}
+GitHub Actions then builds a draft release. Check it, then press Publish.`);
+  process.exit(0);
+}
+
+if (opt.ci && opt.version) fail("--ci builds the version already in the files; bump it in a commit first.");
+
+// ------------------------------------------------------------------ update feed
+
+const PLACEHOLDER = "OWNER/REPO";
+const feedRe = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/releases\/latest\/download\/latest\.json$/;
+const conf = JSON.parse(read(paths.conf));
+const configured = conf.plugins?.updater?.endpoints?.[0]?.match(feedRe)?.[1];
+const repoSlug =
+  opt.repo ?? (configured && configured !== PLACEHOLDER ? configured : null) ?? process.env.GITHUB_REPOSITORY;
+if (!repoSlug || !/^[\w.-]+\/[\w.-]+$/.test(repoSlug)) {
+  fail(`Which GitHub repository hosts the releases? Pass --repo owner/name, or set
+plugins.updater.endpoints in src-tauri/tauri.conf.json to
+  https://github.com/<owner>/<repo>/releases/latest/download/latest.json`);
+}
+const [owner, repo] = repoSlug.split("/");
+const endpoint = `https://github.com/${owner}/${repo}/releases/latest/download/latest.json`;
+
+// ------------------------------------------------------------------ signing key
+
+const env = { ...process.env };
+if (!env.TAURI_SIGNING_PRIVATE_KEY) {
+  const keyPath = join(homedir(), ".tauri", "smart-scheduler-updater.key");
+  if (opt.ci || !existsSync(keyPath)) {
+    fail(
+      opt.ci
+        ? "No updater key. Add the repository secret TAURI_SIGNING_PRIVATE_KEY (the contents of smart-scheduler-updater.key)."
+        : `No updater key: set TAURI_SIGNING_PRIVATE_KEY or create ${keyPath}`,
+    );
+  }
+  env.TAURI_SIGNING_PRIVATE_KEY = keyPath;
+}
+env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ??= "";
+
+// ------------------------------------------------------------------ version checks
+
+if (opt.version) setVersion(opt.version);
 const found = versions();
 const version = found["package.json"];
 if (Object.values(found).some((v) => v !== version)) {
-  fail(`Versions differ: ${JSON.stringify(found)}. Pass the version to set, e.g. npm run release -- 0.2.0`);
+  fail(`Versions differ: ${JSON.stringify(found)}. Set one with npm run bump -- <version>`);
 }
 const tag = `v${version}`;
+if (opt.ci && process.env.GITHUB_REF_NAME && process.env.GITHUB_REF_NAME !== tag) {
+  fail(`Tag ${process.env.GITHUB_REF_NAME} doesn't match the version in the files (${version}).`);
+}
 
 // ------------------------------------------------------------------ notes
 
 const notesFile = join(root, "release-notes", `${version}.md`);
-if (notes === null && existsSync(notesFile)) notes = read(notesFile).trim();
-notes ??= "";
+if (opt.notes === null && existsSync(notesFile)) opt.notes = read(notesFile).trim();
+const notes = opt.notes ?? "";
 
 // ------------------------------------------------------------------ build
 
-console.log(`\nBuilding Smart Scheduler ${version}…\n`);
+console.log(`\nBuilding Smart Scheduler ${version} (updates from ${owner}/${repo})…\n`);
+let buildCmd = "npx tauri build";
+if (endpoint !== conf.plugins?.updater?.endpoints?.[0]) {
+  // Point this build at the right feed without editing tauri.conf.json.
+  mkdirSync(dirname(paths.configOverride), { recursive: true });
+  writeFileSync(paths.configOverride, JSON.stringify({ plugins: { updater: { endpoints: [endpoint] } } }));
+  buildCmd += ` --config "${paths.configOverride}"`;
+}
 // A single command string: npx is a .cmd script on Windows, which needs a shell.
-const build = spawnSync("npx tauri build", { cwd: root, env, stdio: "inherit", shell: true });
+const build = spawnSync(buildCmd, { cwd: root, env, stdio: "inherit", shell: true });
 if (build.status !== 0) fail("tauri build failed");
 
 // ------------------------------------------------------------------ collect
@@ -135,12 +185,11 @@ const assets = [
 const platforms = {};
 for (const a of assets) {
   copyFileSync(a.src, join(out, a.name));
-  const entry = {
+  // The updater looks for "<os>-<arch>-<installer>" first, so each install updates with its own installer type.
+  platforms[`windows-x86_64-${a.key}`] = {
     signature: read(`${a.src}.sig`).trim(),
     url: `https://github.com/${owner}/${repo}/releases/download/${tag}/${a.name}`,
   };
-  // The updater looks for "<os>-<arch>-<installer>" first, so each install updates with its own installer type.
-  platforms[`windows-x86_64-${a.key}`] = entry;
 }
 platforms["windows-x86_64"] = platforms["windows-x86_64-nsis"];
 
@@ -154,12 +203,18 @@ for (const f of files) console.log(`    ${f}`);
 // ------------------------------------------------------------------ publish
 
 const hasGh = spawnSync("gh --version", { stdio: "ignore", shell: true }).status === 0;
-if (publish) {
+if (opt.publish) {
   if (!hasGh) fail("--publish needs the GitHub CLI (https://cli.github.com). Upload the files by hand instead.");
-  const ghArgs = ["release", "create", tag, ...files.map((f) => join(out, f)), "--repo", `${owner}/${repo}`, "--title", `Smart Scheduler ${version}`];
-  ghArgs.push(...(notes ? ["--notes", notes] : ["--generate-notes"]));
+  const ghArgs = ["release", "create", tag, ...files.map((f) => join(out, f)), "--repo", repoSlug];
+  ghArgs.push("--title", `Smart Scheduler ${version}`, ...(notes ? ["--notes", notes] : ["--generate-notes"]));
+  if (opt.draft) ghArgs.push("--draft");
+  if (opt.ci) ghArgs.push("--verify-tag");
   execFileSync("gh", ghArgs, { stdio: "inherit", shell: false });
-  console.log(`\n✓ Published ${tag}. Installed copies will find it on their next check.`);
+  console.log(
+    opt.draft
+      ? `\n✓ Draft release ${tag} created. Download and test it, then press Publish on GitHub; installed copies update after that.`
+      : `\n✓ Published ${tag}. Installed copies will find it on their next check.`,
+  );
 } else {
   console.log(`
 Next: create a release tagged ${tag} at
