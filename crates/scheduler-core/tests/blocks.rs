@@ -55,6 +55,7 @@ fn task(name: &str, triggers: Vec<Trigger>, steps: Vec<Step>) -> Task {
         last_status: None,
         next_run_at: None,
         approved: false,
+        load_error: None,
     }
 }
 

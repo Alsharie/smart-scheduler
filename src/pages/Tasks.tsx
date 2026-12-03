@@ -1,6 +1,6 @@
 import { save } from "@tauri-apps/plugin-dialog";
 import clsx from "clsx";
-import { CopyPlus, Download, ListChecks, Pencil, Play, Plus, Search, ShieldAlert, ShieldCheck, Trash2, Upload, Workflow } from "lucide-react";
+import { AlertTriangle, CopyPlus, Download, ListChecks, Pencil, Play, Plus, Search, ShieldAlert, ShieldCheck, Trash2, Upload, Workflow } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -27,7 +27,7 @@ export function Tasks() {
   const [toDelete, setToDelete] = useState<Task | null>(null);
   const [toApprove, setToApprove] = useState<Task | null>(null);
 
-  const unapproved = (t: Task) => !t.approved;
+  const unapproved = (t: Task) => !t.approved && !t.loadError;
 
   const counts = useMemo(
     () => ({
@@ -156,6 +156,7 @@ export function Tasks() {
                       <td className="py-3 pl-5 align-top">
                         <Switch
                           checked={t.enabled}
+                          disabled={!!t.loadError && !t.enabled}
                           label={t.enabled ? `Turn off “${t.name}”` : `Turn on “${t.name}”`}
                           onChange={(enabled) => actions.setEnabled.mutate({ id: t.id, enabled })}
                         />
@@ -166,12 +167,20 @@ export function Tasks() {
                           {t.description && <span className="block truncate text-[12.5px] text-ink-2">{t.description}</span>}
                         </button>
                         <div className="mt-1.5 flex flex-wrap gap-1.5">
-                          {pending && (
-                            <Tag tone="signal" title="This task won't run until you review its actions">
-                              <ShieldAlert className="size-3" /> Needs approval
+                          {t.loadError ? (
+                            <Tag tone="bad" title="Saved in a format this version can't read. It is kept unchanged and won't run.">
+                              <AlertTriangle className="size-3" /> Can't be read
                             </Tag>
+                          ) : (
+                            <>
+                              {pending && (
+                                <Tag tone="signal" title="This task won't run until you review its actions">
+                                  <ShieldAlert className="size-3" /> Needs approval
+                                </Tag>
+                              )}
+                              <Tag>{t.steps.length} step{t.steps.length === 1 ? "" : "s"}</Tag>
+                            </>
                           )}
-                          <Tag>{t.steps.length} step{t.steps.length === 1 ? "" : "s"}</Tag>
                         </div>
                       </td>
                       <td className="py-3 pr-4 align-top text-ink-2">

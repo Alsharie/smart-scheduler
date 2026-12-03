@@ -851,6 +851,9 @@ impl Exec<'_> {
             return Err(anyhow!("Too many nested workflows (max {MAX_NESTING})").into());
         }
         let task = self.inner.db.get_task(task_id)?.ok_or_else(|| anyhow!("Workflow task {task_id} no longer exists"))?;
+        if task.load_error.is_some() {
+            return Err(anyhow!("Workflow \"{}\": {}", task.name, crate::engine::UNREADABLE).into());
+        }
         if !task.is_approved() {
             return Err(anyhow!("Workflow \"{}\" has unapproved changes — review it before it can run", task.name).into());
         }

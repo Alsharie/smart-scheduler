@@ -249,6 +249,32 @@ pub fn open_data_folder(app: AppHandle, state: State<AppState>) -> Res<()> {
     app.opener().open_path(state.engine.data_dir().display().to_string(), None::<&str>).map_err(err)
 }
 
+#[tauri::command]
+pub fn open_log_folder(app: AppHandle) -> Res<()> {
+    use tauri::Manager;
+    use tauri_plugin_opener::OpenerExt;
+    let dir = app.path().app_log_dir().map_err(err)?;
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    app.opener().open_path(dir.display().to_string(), None::<&str>).map_err(err)
+}
+
+/// The UI reports crashes and unhandled errors here so they land in the log file.
+#[tauri::command]
+pub fn report_ui_error(window: tauri::WebviewWindow, message: String, detail: Option<String>) {
+    const MAX: usize = 8_000;
+    let mut text = message;
+    if let Some(d) = detail.filter(|d| !d.is_empty()) {
+        text.push('\n');
+        text.push_str(&d);
+    }
+    if text.len() > MAX {
+        let cut = (0..=MAX).rev().find(|&i| text.is_char_boundary(i)).unwrap_or(0);
+        text.truncate(cut);
+        text.push_str(" …(truncated)");
+    }
+    log::error!(target: "ui", "[window {}] {text}", window.label());
+}
+
 
 #[tauri::command]
 pub fn get_prompt(state: State<AppState>, id: String) -> Option<PromptRequest> {

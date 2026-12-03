@@ -94,6 +94,9 @@ impl Inner {
     }
 }
 
+/// Why an unreadable task (see `Task::load_error`) can't be used.
+pub const UNREADABLE: &str = "This task was saved in a format this version of Smart Scheduler can't read. It is kept unchanged and won't run. Update Smart Scheduler, or delete the task.";
+
 /// Serialized backup format (also used for import/export with `settings: None`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -322,6 +325,11 @@ impl Engine {
     /// Start a run in the background. Returns the run id, or None when skipped.
     pub(crate) fn spawn_run(&self, task: Task, source: &str, ctx: RunContext) -> Result<Option<i64>> {
         let inner = &self.inner;
+        if task.load_error.is_some() {
+            inner.event(LogLevel::Error, &format!("\"{}\" was not run: {UNREADABLE}", task.name), Some(&task.id));
+            inner.host.changed(Change::Runs);
+            bail!(UNREADABLE);
+        }
         if !task.is_approved() {
             inner.event(
                 LogLevel::Warning,
@@ -535,6 +543,9 @@ impl Engine {
     pub fn save_task(&self, mut task: Task, approve: bool) -> Result<Task> {
         crate::safety::validate_task(&task).map_err(|e| anyhow!(e))?;
         let existing = if task.id.is_empty() { None } else { self.inner.db.get_task(&task.id)? };
+        if existing.as_ref().is_some_and(|t| t.load_error.is_some()) {
+            bail!(UNREADABLE);
+        }
         let now = Utc::now();
         for step in task.steps.iter_mut() {
             if step.id.is_empty() {
@@ -591,6 +602,9 @@ impl Engine {
 
     pub fn set_enabled(&self, id: &str, enabled: bool) -> Result<()> {
         let task = self.inner.db.get_task(id)?.ok_or_else(|| anyhow!("Task not found"))?;
+        if enabled && task.load_error.is_some() {
+            bail!(UNREADABLE);
+        }
         let next = if enabled { crate::schedule::next_run(&task.triggers, Utc::now()) } else { None };
         self.inner.db.set_enabled(id, enabled, next)?;
         self.inner.event(LogLevel::Info, &format!("{} \"{}\"", if enabled { "Enabled" } else { "Disabled" }, task.name), Some(id));
@@ -600,6 +614,9 @@ impl Engine {
 
     pub fn duplicate_task(&self, id: &str) -> Result<Task> {
         let mut task = self.inner.db.get_task(id)?.ok_or_else(|| anyhow!("Task not found"))?;
+        if task.load_error.is_some() {
+            bail!(UNREADABLE);
+        }
         let approved = task.is_approved();
         task.id = String::new();
         task.name = format!("{} (copy)", task.name);
@@ -646,6 +663,7 @@ impl Engine {
             last_status: None,
             next_run_at: None,
             approved: true,
+            load_error: None,
         };
         let ctx = RunContext { source: "quick action".into(), ..Default::default() };
         self.spawn_run(task, "quick action", ctx)
@@ -798,6 +816,16 @@ impl Engine {
         if let Some(ids) = ids {
             tasks.retain(|t| ids.contains(&t.id));
         }
+        // Their steps couldn't be read, so a file would carry an empty copy of them.
+        let unreadable = tasks.iter().filter(|t| t.load_error.is_some()).count();
+        if unreadable > 0 {
+            tasks.retain(|t| t.load_error.is_none());
+            self.inner.event(
+                LogLevel::Warning,
+                &format!("{unreadable} task(s) that this version can't read were left out of the export"),
+                None,
+            );
+        }
         for t in tasks.iter_mut() {
             t.approved_hash = None; // approval never travels with a file
             t.approved = false;
@@ -841,7 +869,8 @@ impl Engine {
         if file.app != "smart-scheduler" {
             bail!("This file is not a Smart Scheduler backup");
         }
-        for t in self.inner.db.list_tasks()? {
+        // Unreadable tasks can't be in any backup (export leaves them out), so keep them.
+        for t in self.inner.db.list_tasks()?.into_iter().filter(|t| t.load_error.is_none()) {
             self.inner.db.delete_task(&t.id)?;
         }
         if let Some(mut s) = file.settings {

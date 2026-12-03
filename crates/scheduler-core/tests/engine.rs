@@ -47,6 +47,7 @@ fn task(name: &str, triggers: Vec<Trigger>, steps: Vec<Step>) -> Task {
         last_status: None,
         next_run_at: None,
         approved: false,
+        load_error: None,
     }
 }
 
@@ -295,8 +296,16 @@ fn folder_trigger_fires_with_file_variable() {
         vec![Trigger::FileChanged { path: inbox.to_string_lossy().into(), recursive: false, pattern: "*.pdf".into(), event: FileEventKind::Created }],
         vec![step(Action::MovePath { source: "{{file}}".into(), destination: format!("{}{}", outbox.to_string_lossy(), std::path::MAIN_SEPARATOR), overwrite: false })],
     );
-    e.save_task(t, true).unwrap();
-    std::thread::sleep(Duration::from_millis(800)); // let the watcher attach
+    let saved = e.save_task(t, true).unwrap();
+    // The watch is attached on the file monitor's next pass. A fixed sleep raced with
+    // that under load (parallel tests), and a file written before the watch exists is
+    // never seen. Wait until the engine reports the watch as active instead.
+    assert!(
+        wait_until(Duration::from_secs(10), || {
+            e.monitor_status().unwrap().iter().any(|m| m.task_id == saved.id && m.active)
+        }),
+        "folder watch never became active"
+    );
     std::fs::write(inbox.join("ignored.txt"), "x").unwrap();
     std::fs::write(inbox.join("report.pdf"), "pdf").unwrap();
     assert!(wait_until(Duration::from_secs(15), || outbox.join("report.pdf").exists()), "file trigger did not move the file");
@@ -533,4 +542,56 @@ fn network_and_power_probes_work() {
     assert!(scheduler_core::platform::power_status().is_some());
     let _ = scheduler_core::platform::wifi_ssid();
     assert!(scheduler_core::platform::internet_connected().is_some());
+}
+
+/// A task written by a newer version (unknown action type) must not lose its steps:
+/// it is reported as unreadable, never runs, and nothing overwrites the stored JSON.
+#[test]
+fn unreadable_task_is_kept_unchanged_and_never_runs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (e, _) = engine(tmp.path());
+    let marker = tmp.path().join("ran.txt");
+    let t = task(
+        "From the future",
+        vec![],
+        vec![step(Action::CreateFile { path: marker.to_string_lossy().into(), content: "x".into(), overwrite: true })],
+    );
+    let saved = e.save_task(t, true).unwrap();
+    assert!(saved.approved);
+
+    let future_steps = r#"[{"id":"s1","enabled":true,"name":"","action":{"type":"teleport","to":"mars"}}]"#;
+    let db_path = tmp.path().join("data").join("scheduler.db");
+    let read_steps = || -> String {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.query_row("SELECT steps FROM tasks WHERE id = ?1", [&saved.id], |r| r.get(0)).unwrap()
+    };
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute("UPDATE tasks SET steps = ?1 WHERE id = ?2", [future_steps, saved.id.as_str()]).unwrap();
+    }
+
+    let loaded = e.get_task(&saved.id).unwrap().unwrap();
+    assert!(loaded.load_error.as_deref().is_some_and(|m| m.starts_with("steps:")), "{:?}", loaded.load_error);
+    assert!(!loaded.approved, "an unreadable task must never count as approved");
+    assert!(e.list_tasks().unwrap().iter().any(|t| t.id == saved.id), "it stays visible so the user can see it");
+
+    assert!(e.run_now(&saved.id).is_err());
+    assert!(e.save_task(loaded.clone(), true).is_err(), "saving would replace the stored steps");
+    assert!(e.approve_task(&saved.id).is_err());
+    assert!(e.duplicate_task(&saved.id).is_err());
+    assert!(e.set_enabled(&saved.id, true).is_err());
+    e.set_enabled(&saved.id, false).unwrap(); // turning it off is harmless
+
+    let backup = e.export(None, true).unwrap();
+    assert!(backup.tasks.is_empty(), "a backup can't hold its real steps, so it is left out");
+    e.restore(backup).unwrap();
+    assert!(e.get_task(&saved.id).unwrap().is_some(), "restore must not delete what the backup couldn't contain");
+
+    assert_eq!(read_steps(), future_steps, "stored JSON must be untouched");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!marker.exists());
+
+    e.delete_task(&saved.id).unwrap(); // the user can still remove it
+    assert!(e.get_task(&saved.id).unwrap().is_none());
+    e.shutdown();
 }

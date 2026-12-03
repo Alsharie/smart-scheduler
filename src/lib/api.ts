@@ -52,6 +52,10 @@ export const api = {
   deleteSecret: (name: string) => invoke<void>("delete_secret", { name }),
   appInfo: () => invoke<AppInfo>("app_info"),
   openDataFolder: () => invoke<void>("open_data_folder"),
+  openLogFolder: () => invoke<void>("open_log_folder"),
+  /** Writes a UI error to the app's log file. Never throws. */
+  reportUiError: (message: string, detail?: string) =>
+    invoke<void>("report_ui_error", { message, detail: detail ?? null }).catch(() => {}),
   getPrompt: (id: string) => invoke<PromptRequest | null>("get_prompt", { id }),
   /** `answer: null` dismisses the question. */
   answerPrompt: (id: string, answer: string | null) => invoke<boolean>("answer_prompt", { id, answer }),

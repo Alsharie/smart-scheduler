@@ -1,5 +1,5 @@
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { Download, FolderOpen, KeyRound, Plus, Trash2, Upload, X } from "lucide-react";
+import { Download, FileText, FolderOpen, KeyRound, Plus, Trash2, Upload, X } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Page, PageHeader } from "../components/PageHeader";
@@ -237,6 +237,11 @@ export function SettingsPage() {
           </SettingRow>
           <SettingRow title="Data folder" description={info ? `Version ${info.version}` : undefined}>
             <Button icon={<FolderOpen className="size-4" />} onClick={() => api.openDataFolder().catch((e) => toast.error(errorText(e)))}>
+              Open folder
+            </Button>
+          </SettingRow>
+          <SettingRow title="Log files" description="Include these when reporting a problem.">
+            <Button icon={<FileText className="size-4" />} onClick={() => api.openLogFolder().catch((e) => toast.error(errorText(e)))}>
               Open folder
             </Button>
           </SettingRow>

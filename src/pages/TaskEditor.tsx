@@ -78,6 +78,27 @@ export function useSaveTask(onSaved: (t: Task) => void) {
   return { save, persist, dialog, saving };
 }
 
+/** A task this version can't read: explain, and offer no editing (saving would replace its stored steps). */
+export function UnreadableTask({ task, onBack }: { task: Task; onBack: () => void }) {
+  return (
+    <Page>
+      <PageHeader title={task.name} description="This task can't be opened" actions={<Button onClick={onBack}>Back</Button>} />
+      <Panel className="max-w-[70ch] p-5">
+        <p className="text-[14px]">
+          It was saved in a format this version of Smart Scheduler can't read, probably by a newer version. It is kept
+          exactly as it was and won't run.
+        </p>
+        <p className="mt-2 text-[13.5px] text-ink-2">
+          Update Smart Scheduler to use it again, or delete it from the Tasks page if you no longer need it.
+        </p>
+        <pre data-selectable className="mt-4 overflow-auto rounded-md border border-line bg-sunken px-3 py-2 font-mono text-[11.5px] text-ink-2">
+          {task.loadError}
+        </pre>
+      </Panel>
+    </Page>
+  );
+}
+
 export function TaskEditor() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -115,6 +136,10 @@ export function TaskEditor() {
         <PageHeader title="Task not found" description="It may have been deleted." actions={<Button onClick={() => navigate("/tasks")}>Back to tasks</Button>} />
       </Page>
     );
+  }
+
+  if (editing && existing?.loadError) {
+    return <UnreadableTask task={existing} onBack={() => navigate("/tasks")} />;
   }
 
   // New task: choose a starting point first.

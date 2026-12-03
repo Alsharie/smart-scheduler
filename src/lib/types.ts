@@ -169,6 +169,8 @@ export interface Task {
   nextRunAt: string | null;
   /** Computed by the engine: current steps match what the user approved. */
   approved?: boolean;
+  /** Set when the stored task can't be read (e.g. saved by a newer version). It never runs and can't be edited. */
+  loadError?: string;
 }
 
 export interface Run {

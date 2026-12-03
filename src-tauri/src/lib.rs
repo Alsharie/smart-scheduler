@@ -251,14 +251,53 @@ pub fn apply_autostart(app: &AppHandle, enabled: bool) -> Result<(), String> {
     res.map_err(|e| format!("Could not update launch at sign-in: {e}"))
 }
 
+/// Log file in the app's log folder (Windows: %LOCALAPPDATA%\com.smartlife.scheduler\logs),
+/// so problems users report can be traced. Rotates at 2 MB and keeps the 5 newest files.
+fn log_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
+    let mut targets = vec![Target::new(TargetKind::LogDir { file_name: Some(LOG_FILE_NAME.into()) })];
+    if cfg!(debug_assertions) {
+        targets.push(Target::new(TargetKind::Stdout));
+    }
+    tauri_plugin_log::Builder::new()
+        .clear_targets()
+        .targets(targets)
+        .level(log::LevelFilter::Info)
+        // Window-system and HTTP internals are noisy at info level.
+        .level_for("tao", log::LevelFilter::Warn)
+        .level_for("wry", log::LevelFilter::Warn)
+        .level_for("hyper", log::LevelFilter::Warn)
+        .level_for("reqwest", log::LevelFilter::Warn)
+        .max_file_size(2_000_000)
+        .rotation_strategy(RotationStrategy::KeepSome(5))
+        .timezone_strategy(TimezoneStrategy::UseLocal)
+        .build()
+}
+
+pub const LOG_FILE_NAME: &str = "smart-scheduler";
+
+/// Record panics (on any thread) in the log file before the default handler runs.
+fn install_panic_logging() {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current();
+        let name = thread.name().unwrap_or("unnamed");
+        let backtrace = std::backtrace::Backtrace::force_capture();
+        log::error!("panic on thread '{name}': {info}\n{backtrace}");
+        default_hook(info);
+    }));
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    install_panic_logging();
     let launched_at_login = std::env::args().any(|a| a == AUTOSTART_ARG);
 
     let app = tauri::Builder::default()
         // Must be first: a second launch just focuses the running instance, so two
         // engines can never execute the same schedule.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main_window(app)))
+        .plugin(log_plugin())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
@@ -267,6 +306,12 @@ pub fn run() {
         .setup(move |app| {
             let handle = app.handle().clone();
             let data_dir = app.path().app_data_dir()?;
+            log::info!(
+                "Smart Scheduler {} starting ({}; data: {})",
+                app.package_info().version,
+                if launched_at_login { "at sign-in" } else { "manual launch" },
+                data_dir.display()
+            );
             let host = Arc::new(TauriHost { app: handle.clone() });
             let engine = Engine::start(StartOptions { data_dir, launched_at_login }, host)
                 .map_err(|e| format!("Failed to start the scheduler: {e:#}"))?;
@@ -364,6 +409,8 @@ pub fn run() {
             commands::delete_secret,
             commands::app_info,
             commands::open_data_folder,
+            commands::open_log_folder,
+            commands::report_ui_error,
             commands::get_prompt,
             commands::answer_prompt,
             commands::pending_prompts,

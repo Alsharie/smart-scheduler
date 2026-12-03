@@ -160,6 +160,9 @@ can never run the same schedule.
 - Missed schedules (PC off or asleep) either run once on wake or are logged as missed,
   per task.
 - The scheduler sleeps at most 30 s, so clock jumps after sleep or hibernate are noticed.
+- A task this version can't read (for example one saved by a newer version) is never
+  emptied or overwritten: it's marked "Can't be read", won't run, and is left out of
+  exports and backups (and kept on restore) until the app is updated or the task is deleted.
 
 ## Security model
 
@@ -227,7 +230,9 @@ Secrets already work through the Keychain and the Secret Service via the `keyrin
 ## Data
 
 `%APPDATA%\com.smartlife.scheduler\scheduler.db` (SQLite). History is pruned after the
-retention period (default 30 days). Backups (Settings → Data) are JSON files with tasks and
+retention period (default 30 days). The log file is
+`%LOCALAPPDATA%\com.smartlife.scheduler\logs\smart-scheduler.log` (2 MB, 5 files kept;
+Settings → Data → Log files); it records engine warnings, crashes and UI errors. Backups (Settings → Data) are JSON files with tasks and
 settings. Restored and imported tasks need approval before they run.
 
 ## License

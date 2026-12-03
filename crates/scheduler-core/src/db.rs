@@ -18,6 +18,22 @@ pub fn ts(t: DateTime<Utc>) -> String {
     t.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
+fn parse_column<T: serde::de::DeserializeOwned + Default>(json: &str, what: &str, problems: &mut Vec<String>) -> T {
+    serde_json::from_str(json).unwrap_or_else(|e| {
+        problems.push(format!("{what}: {e}"));
+        T::default()
+    })
+}
+
+/// Tasks are read often (UI refreshes, monitors); report each unreadable one once per run of the app.
+fn log_unreadable_once(id: &str, name: &str, problem: &str) {
+    static LOGGED: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
+    let mut logged = LOGGED.lock().unwrap_or_else(|e| e.into_inner());
+    if logged.get_or_insert_with(Default::default).insert(id.to_string()) {
+        log::error!("task {id} (\"{name}\") could not be read and is kept unchanged: {problem}");
+    }
+}
+
 fn parse_ts(s: Option<String>) -> Option<DateTime<Utc>> {
     s.and_then(|s| DateTime::parse_from_rfc3339(&s).ok()).map(|d| d.with_timezone(&Utc))
 }
@@ -112,17 +128,31 @@ impl Db {
     // ---------------------------------------------------------------- tasks
 
     fn row_to_task(row: &Row) -> rusqlite::Result<Task> {
-        let triggers: String = row.get("triggers")?;
-        let steps: String = row.get("steps")?;
-        let options: String = row.get("options")?;
+        let id: String = row.get("id")?;
+        let name: String = row.get("name")?;
+        // A column that doesn't parse (e.g. written by a newer version) must not be
+        // replaced by an empty default: the task would silently lose its steps the next
+        // time it is saved. Keep it unreadable instead; the engine refuses to run or
+        // overwrite it, and the stored JSON stays intact.
+        let mut problems = Vec::new();
+        let triggers = parse_column(&row.get::<_, String>("triggers")?, "triggers", &mut problems);
+        let steps = parse_column(&row.get::<_, String>("steps")?, "steps", &mut problems);
+        let options = parse_column(&row.get::<_, String>("options")?, "options", &mut problems);
+        let load_error = if problems.is_empty() {
+            None
+        } else {
+            let text = problems.join("; ");
+            log_unreadable_once(&id, &name, &text);
+            Some(text)
+        };
         let mut task = Task {
-            id: row.get("id")?,
-            name: row.get("name")?,
+            id,
+            name,
             description: row.get("description")?,
             enabled: row.get::<_, i64>("enabled")? != 0,
-            triggers: serde_json::from_str(&triggers).unwrap_or_default(),
-            steps: serde_json::from_str(&steps).unwrap_or_default(),
-            options: serde_json::from_str(&options).unwrap_or_default(),
+            triggers,
+            steps,
+            options,
             approved_hash: row.get("approved_hash")?,
             created_at: parse_ts(row.get("created_at")?),
             updated_at: parse_ts(row.get("updated_at")?),
@@ -130,6 +160,7 @@ impl Db {
             last_status: row.get::<_, Option<String>>("last_status")?.map(|s| RunStatus::parse(&s)),
             next_run_at: parse_ts(row.get("next_run_at")?),
             approved: false,
+            load_error,
         };
         task.approved = task.is_approved();
         Ok(task)
@@ -515,6 +546,7 @@ mod tests {
             last_status: None,
             next_run_at: None,
             approved: false,
+            load_error: None,
         }
     }
 

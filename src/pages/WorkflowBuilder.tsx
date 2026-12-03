@@ -10,7 +10,7 @@ import { actionMeta } from "../lib/catalog";
 import { useTask, useTaskActions, useTasks } from "../lib/queries";
 import type { Task } from "../lib/types";
 import { countSteps, executableSignature, findStep, namesSignature, replaceStep } from "../lib/steps";
-import { useSaveTask } from "./TaskEditor";
+import { UnreadableTask, useSaveTask } from "./TaskEditor";
 
 export function WorkflowBuilder() {
   const { id } = useParams();
@@ -37,6 +37,8 @@ export function WorkflowBuilder() {
     if (dirty && !window.confirm("Discard unsaved changes to this workflow?")) return;
     navigate(`/workflows/${tid}`);
   };
+
+  if (loaded?.loadError) return <UnreadableTask task={loaded} onBack={() => navigate("/workflows")} />;
 
   return (
     <Page>

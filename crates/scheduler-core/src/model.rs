@@ -43,6 +43,10 @@ pub struct Task {
     /// Computed by the engine for the UI: the current steps match the approved ones.
     #[serde(default, skip_deserializing)]
     pub approved: bool,
+    /// Set when the stored task could not be read (e.g. saved by a newer version).
+    /// Such a task never runs and is never overwritten; see `Db::row_to_task`.
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub load_error: Option<String>,
 }
 
 fn yes() -> bool {
@@ -52,7 +56,8 @@ fn yes() -> bool {
 impl Task {
     /// True when the steps the user approved are exactly the steps stored now.
     pub fn is_approved(&self) -> bool {
-        self.approved_hash.as_deref() == Some(crate::safety::approval_hash(&self.steps).as_str())
+        self.load_error.is_none()
+            && self.approved_hash.as_deref() == Some(crate::safety::approval_hash(&self.steps).as_str())
     }
 }
 

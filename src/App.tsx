@@ -1,7 +1,8 @@
 import { listen } from "@tauri-apps/api/event";
 import { useEffect } from "react";
-import { HashRouter, Route, Routes, useNavigate } from "react-router-dom";
+import { HashRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Toaster } from "sonner";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Sidebar } from "./components/Sidebar";
 import { useEngineEvents, useSettings } from "./lib/queries";
 import { ActionLibrary } from "./pages/ActionLibrary";
@@ -40,6 +41,27 @@ function NavigateListener() {
   return null;
 }
 
+/** A page that fails to render shows an error in place; the sidebar keeps working and navigating away recovers. */
+function PageRoutes() {
+  const { pathname } = useLocation();
+  return (
+    <ErrorBoundary scope="page" resetKey={pathname}>
+      <Routes>
+        <Route path="/" element={<Dashboard />} />
+        <Route path="/tasks" element={<Tasks />} />
+        <Route path="/create" element={<TaskEditor />} />
+        <Route path="/tasks/:id/edit" element={<TaskEditor />} />
+        <Route path="/actions" element={<ActionLibrary />} />
+        <Route path="/workflows" element={<WorkflowBuilder />} />
+        <Route path="/workflows/:id" element={<WorkflowBuilder />} />
+        <Route path="/triggers" element={<Triggers />} />
+        <Route path="/history" element={<History />} />
+        <Route path="/settings" element={<SettingsPage />} />
+      </Routes>
+    </ErrorBoundary>
+  );
+}
+
 export default function App() {
   useEngineEvents();
   useTheme();
@@ -49,18 +71,7 @@ export default function App() {
       <div className="flex h-full">
         <Sidebar />
         <main className="min-w-0 flex-1 overflow-y-auto bg-surface">
-          <Routes>
-            <Route path="/" element={<Dashboard />} />
-            <Route path="/tasks" element={<Tasks />} />
-            <Route path="/create" element={<TaskEditor />} />
-            <Route path="/tasks/:id/edit" element={<TaskEditor />} />
-            <Route path="/actions" element={<ActionLibrary />} />
-            <Route path="/workflows" element={<WorkflowBuilder />} />
-            <Route path="/workflows/:id" element={<WorkflowBuilder />} />
-            <Route path="/triggers" element={<Triggers />} />
-            <Route path="/history" element={<History />} />
-            <Route path="/settings" element={<SettingsPage />} />
-          </Routes>
+          <PageRoutes />
         </main>
       </div>
       <Toaster
