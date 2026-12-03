@@ -258,6 +258,22 @@ pub fn open_log_folder(app: AppHandle) -> Res<()> {
     app.opener().open_path(dir.display().to_string(), None::<&str>).map_err(err)
 }
 
+#[tauri::command]
+pub fn update_status(app: AppHandle) -> crate::updates::UpdateInfo {
+    crate::updates::status(&app)
+}
+
+#[tauri::command]
+pub async fn check_for_update(app: AppHandle) -> Res<crate::updates::UpdateInfo> {
+    crate::updates::check(&app).await
+}
+
+/// Downloads and installs the update; on Windows the app closes and the new version starts.
+#[tauri::command]
+pub async fn install_update(app: AppHandle) -> Res<()> {
+    crate::updates::install(&app).await
+}
+
 /// The UI reports crashes and unhandled errors here so they land in the log file.
 #[tauri::command]
 pub fn report_ui_error(window: tauri::WebviewWindow, message: String, detail: Option<String>) {

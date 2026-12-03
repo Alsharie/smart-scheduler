@@ -24,3 +24,6 @@ dist-ssr
 *.sw?
 target/
 src-tauri/gen/
+
+# Release output (scripts/release.mjs)
+release/

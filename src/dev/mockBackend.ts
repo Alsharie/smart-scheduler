@@ -242,6 +242,7 @@ let settings: Settings = {
     launcherHotkey: "CommandOrControl+Alt+Space",
   paused: false,
   permissions: { apps: true, commands: true, scripts: true, files: true, delete: true, services: false, system: true, network: true, approvedServices: ["Spooler"], powershellBypass: false },
+  autoCheckUpdates: true,
 };
 
 function preview(count: number) {
@@ -318,6 +319,16 @@ export function installMockBackend(label = "main") {
         return ["chrome.exe", "explorer.exe", "Notion.exe", "Code.exe"];
       case "app_info":
         return { version: "0.1.0", dataDir: "C:\\Users\\you\\AppData\\Roaming\\com.smartlife.scheduler", platform: "windows", autostartEnabled: true, idleSupported: true };
+      case "update_status":
+      case "check_for_update":
+        return {
+          currentVersion: "0.1.0",
+          available: { version: "0.2.0", notes: "Faster folder triggers.\nFixes a crash when a task has no steps.", date: "2026-12-10" },
+          lastChecked: iso(-3600),
+          error: null,
+          checking: false,
+          installing: false,
+        };
       case "run_quick_action":
         return 42;
       case "validate_task":

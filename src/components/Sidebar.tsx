@@ -2,6 +2,7 @@ import clsx from "clsx";
 import {
   CirclePause,
   CirclePlay,
+  Download,
   History,
   LayoutDashboard,
   ListChecks,
@@ -14,7 +15,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { NavLink } from "react-router-dom";
-import { useEngineControls, useEngineStatus, useSettings, useStats } from "../lib/queries";
+import { useEngineControls, useEngineStatus, useSettings, useStats, useUpdate } from "../lib/queries";
 import { ConfirmDialog, Kbd } from "./ui";
 
 const NAV = [
@@ -48,6 +49,7 @@ export function Sidebar() {
   const [confirmStop, setConfirmStop] = useState(false);
   const paused = status?.paused ?? false;
   const running = status?.running.length ?? 0;
+  const { data: update } = useUpdate();
   const hotkey = settings?.emergencyHotkey?.replace("CommandOrControl", "Ctrl");
 
   return (
@@ -90,6 +92,17 @@ export function Sidebar() {
       </nav>
 
       <div className="mt-auto space-y-3 p-3">
+        {update?.available && (
+          <NavLink
+            to="/settings"
+            className="flex items-center gap-2 rounded-lg border border-white/10 px-3 py-2 text-[12.5px] text-white hover:bg-white/5"
+          >
+            <Download className="size-4 shrink-0 text-signal" />
+            <span className="min-w-0 truncate">
+              Update available <span className="text-rail-ink-dim">· {update.available.version}</span>
+            </span>
+          </NavLink>
+        )}
         <div className="rounded-lg bg-rail-hover p-3.5">
           <div className="flex items-center gap-2 text-[12.5px]">
             <span

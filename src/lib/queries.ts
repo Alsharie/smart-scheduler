@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useEffect } from "react";
 import { toast } from "sonner";
 import { api, errorText } from "./api";
-import type { RunFilter, Settings, Task } from "./types";
+import type { RunFilter, Settings, Task, UpdateInfo } from "./types";
 
 export const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 5_000, refetchOnWindowFocus: false, retry: 1 } },
@@ -21,6 +21,7 @@ export const keys = {
   settings: ["settings"] as const,
   secrets: ["secrets"] as const,
   info: ["info"] as const,
+  update: ["update"] as const,
 };
 
 /** The engine emits "engine-changed" with what changed; refetch the affected data. */
@@ -78,6 +79,18 @@ export const useRunLogs = (id: number | null) =>
 export const useSettings = () => useQuery({ queryKey: keys.settings, queryFn: api.getSettings });
 export const useSecrets = () => useQuery({ queryKey: keys.secrets, queryFn: api.listSecrets });
 export const useAppInfo = () => useQuery({ queryKey: keys.info, queryFn: api.appInfo });
+
+/** Update state from the desktop shell, kept current by its "update-status" events. */
+export function useUpdate() {
+  const qc = useQueryClient();
+  useEffect(() => {
+    const un = listen<UpdateInfo>("update-status", (e) => qc.setQueryData(keys.update, e.payload));
+    return () => {
+      un.then((f) => f());
+    };
+  }, [qc]);
+  return useQuery({ queryKey: keys.update, queryFn: api.updateStatus, staleTime: Infinity });
+}
 
 function onError(e: unknown) {
   toast.error(errorText(e));

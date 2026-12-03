@@ -3,6 +3,7 @@ import { Download, FileText, FolderOpen, KeyRound, Plus, Trash2, Upload, X } fro
 import { type ReactNode, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Page, PageHeader } from "../components/PageHeader";
+import { UpdatesSection } from "../components/UpdatesSection";
 import { Button, ConfirmDialog, IconButton, Input, Modal, NumberInput, Panel, Segmented, SettingRow, Switch } from "../components/ui";
 import { api, errorText } from "../lib/api";
 import { keys, queryClient, useAppInfo, useSaveSettings, useSecrets, useSettings } from "../lib/queries";
@@ -209,6 +210,16 @@ export function SettingsPage() {
         </Section>
 
         <Secrets />
+
+        <UpdatesSection
+          autoCheck={s.autoCheckUpdates}
+          onAutoCheck={(autoCheckUpdates) => update({ autoCheckUpdates })}
+          wrap={(children) => (
+            <Section title="Updates" description="New versions come from the official release page and are checked against Smart Scheduler's signing key before installing.">
+              {children}
+            </Section>
+          )}
+        />
 
         <Section title="Data" description={info ? `Stored in ${info.dataDir}` : undefined}>
           <SettingRow title="Keep history for" description="Older runs and logs are removed automatically. 0 keeps everything.">

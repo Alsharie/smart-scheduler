@@ -10,6 +10,7 @@ import type {
   RunFilter,
   RunLog,
   Settings,
+  UpdateInfo,
   Stats,
   Task,
   Trigger,
@@ -53,6 +54,10 @@ export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
   openDataFolder: () => invoke<void>("open_data_folder"),
   openLogFolder: () => invoke<void>("open_log_folder"),
+  updateStatus: () => invoke<UpdateInfo>("update_status"),
+  checkForUpdate: () => invoke<UpdateInfo>("check_for_update"),
+  /** Downloads and installs; on Windows the app closes and the new version starts. */
+  installUpdate: () => invoke<void>("install_update"),
   /** Writes a UI error to the app's log file. Never throws. */
   reportUiError: (message: string, detail?: string) =>
     invoke<void>("report_ui_error", { message, detail: detail ?? null }).catch(() => {}),

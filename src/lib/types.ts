@@ -247,6 +247,27 @@ export interface Settings {
   launcherHotkey: string;
   paused: boolean;
   permissions: Permissions;
+  autoCheckUpdates: boolean;
+}
+
+export interface AvailableUpdate {
+  version: string;
+  notes: string | null;
+  date: string | null;
+}
+
+export interface UpdateInfo {
+  currentVersion: string;
+  available: AvailableUpdate | null;
+  lastChecked: string | null;
+  error: string | null;
+  checking: boolean;
+  installing: boolean;
+}
+
+export interface UpdateProgress {
+  downloaded: number;
+  total: number | null;
 }
 
 export interface DayActivity {

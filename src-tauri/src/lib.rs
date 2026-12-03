@@ -6,6 +6,7 @@
 
 mod commands;
 mod tray;
+mod updates;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -303,6 +304,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![AUTOSTART_ARG])))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
             let handle = app.handle().clone();
             let data_dir = app.path().app_data_dir()?;
@@ -317,6 +319,8 @@ pub fn run() {
                 .map_err(|e| format!("Failed to start the scheduler: {e:#}"))?;
             let settings = engine.settings();
             app.manage(AppState { engine, hinted_tray: AtomicBool::new(false), shortcut_signature: Default::default() });
+            app.manage(updates::UpdateState::default());
+            updates::spawn_background_checks(handle.clone());
 
             tray::create(&handle)?;
             if let Err(e) = sync_shortcuts(&handle, None) {
@@ -411,6 +415,9 @@ pub fn run() {
             commands::open_data_folder,
             commands::open_log_folder,
             commands::report_ui_error,
+            commands::update_status,
+            commands::check_for_update,
+            commands::install_update,
             commands::get_prompt,
             commands::answer_prompt,
             commands::pending_prompts,

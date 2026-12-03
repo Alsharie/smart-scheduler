@@ -998,6 +998,8 @@ pub struct Settings {
     /// All automations paused (persisted across restarts).
     pub paused: bool,
     pub permissions: Permissions,
+    /// Look for a new version on startup and once a day (the desktop shell does the checking).
+    pub auto_check_updates: bool,
 }
 
 impl Default for Settings {
@@ -1017,6 +1019,7 @@ impl Default for Settings {
             launcher_hotkey: "CommandOrControl+Alt+Space".into(),
             paused: false,
             permissions: Permissions::default(),
+            auto_check_updates: true,
         }
     }
 }
