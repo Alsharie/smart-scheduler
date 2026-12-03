@@ -103,7 +103,9 @@ mod imp {
         }
     }
 
-    fn with_volume<R>(f: impl FnOnce(&windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume) -> windows::core::Result<R>) -> Result<R> {
+    fn with_volume<R>(
+        f: impl FnOnce(&windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume) -> windows::core::Result<R>,
+    ) -> Result<R> {
         use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
         use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
         use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
@@ -119,12 +121,22 @@ mod imp {
     }
 
     fn broadcast_setting_change(area: &str) {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, WM_SETTINGCHANGE};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, WM_SETTINGCHANGE,
+        };
         let w = wide(area);
         let mut result = 0usize;
         // SAFETY: `w` outlives the call; the timeout prevents hanging on unresponsive windows.
         unsafe {
-            SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, w.as_ptr() as isize, SMTO_ABORTIFHUNG, 2000, &mut result);
+            SendMessageTimeoutW(
+                HWND_BROADCAST,
+                WM_SETTINGCHANGE,
+                0,
+                w.as_ptr() as isize,
+                SMTO_ABORTIFHUNG,
+                2000,
+                &mut result,
+            );
         }
     }
 
@@ -186,7 +198,9 @@ mod imp {
     }
 
     async fn keep_awake(minutes: u32, cancel: CancellationToken) -> Result<String> {
-        use windows_sys::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED};
+        use windows_sys::Win32::System::Power::{
+            SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED,
+        };
         let started = Instant::now();
         let finished = tokio::task::spawn_blocking(move || {
             // The execution state belongs to this thread, so it holds and releases it here.
@@ -214,7 +228,9 @@ mod imp {
     }
 
     fn blocking(op: SystemOp) -> Result<String> {
-        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK};
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+            VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
+        };
         Ok(match op {
             SystemOp::LockScreen => {
                 // SAFETY: no arguments.
@@ -234,7 +250,11 @@ mod imp {
                         "Windows refused to sleep"
                     });
                 }
-                if hibernate { "Hibernated and resumed".into() } else { "Slept and woke up".into() }
+                if hibernate {
+                    "Hibernated and resumed".into()
+                } else {
+                    "Slept and woke up".into()
+                }
             }
             SystemOp::SignOut => {
                 checked("shutdown", &["/l"], None)?;
@@ -262,7 +282,9 @@ mod imp {
                 }
             }
             SystemOp::TurnOffDisplay => {
-                use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, HWND_BROADCAST, SC_MONITORPOWER, WM_SYSCOMMAND};
+                use windows_sys::Win32::UI::WindowsAndMessaging::{
+                    PostMessageW, HWND_BROADCAST, SC_MONITORPOWER, WM_SYSCOMMAND,
+                };
                 // SAFETY: asynchronous broadcast; lParam 2 = power off.
                 unsafe { PostMessageW(HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER as usize, 2) };
                 "Turned off the display".into()
@@ -278,7 +300,11 @@ mod imp {
             SystemOp::Mute | SystemOp::Unmute => {
                 let mute = matches!(op, SystemOp::Mute);
                 with_volume(|v| unsafe { v.SetMute(mute, std::ptr::null()) })?;
-                if mute { "Muted".into() } else { "Unmuted".into() }
+                if mute {
+                    "Muted".into()
+                } else {
+                    "Unmuted".into()
+                }
             }
             SystemOp::MediaPlayPause => {
                 press_key(VK_MEDIA_PLAY_PAUSE);
@@ -297,7 +323,17 @@ mod imp {
                 for name in ["AppsUseLightTheme", "SystemUsesLightTheme"] {
                     checked(
                         "reg",
-                        &["add", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "/v", name, "/t", "REG_DWORD", "/d", value, "/f"],
+                        &[
+                            "add",
+                            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                            "/v",
+                            name,
+                            "/t",
+                            "REG_DWORD",
+                            "/d",
+                            value,
+                            "/f",
+                        ],
                         None,
                     )?;
                 }
@@ -305,25 +341,46 @@ mod imp {
                 format!("Switched to {} mode", if dark { "dark" } else { "light" })
             }
             SystemOp::SetWallpaper { path } => {
-                use windows_sys::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SPI_SETDESKWALLPAPER};
+                use windows_sys::Win32::UI::WindowsAndMessaging::{
+                    SystemParametersInfoW, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SPI_SETDESKWALLPAPER,
+                };
                 if !std::path::Path::new(&path).is_file() {
                     bail!("Image not found: {path}");
                 }
                 let w = wide(&path);
                 // SAFETY: `w` is a NUL-terminated buffer that outlives the call.
-                let ok = unsafe { SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, w.as_ptr() as *mut _, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) };
+                let ok = unsafe {
+                    SystemParametersInfoW(
+                        SPI_SETDESKWALLPAPER,
+                        0,
+                        w.as_ptr() as *mut _,
+                        SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
+                    )
+                };
                 if ok == 0 {
                     bail!("Windows could not use {path} as wallpaper");
                 }
                 format!("Wallpaper set to {path}")
             }
             SystemOp::EmptyRecycleBin => {
-                use windows_sys::Win32::UI::Shell::{SHEmptyRecycleBinW, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND};
+                use windows_sys::Win32::UI::Shell::{
+                    SHEmptyRecycleBinW, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND,
+                };
                 // SAFETY: null window and root path = all drives.
-                let hr = unsafe { SHEmptyRecycleBinW(std::ptr::null_mut(), std::ptr::null(), SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND) };
+                let hr = unsafe {
+                    SHEmptyRecycleBinW(
+                        std::ptr::null_mut(),
+                        std::ptr::null(),
+                        SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND,
+                    )
+                };
                 if hr < 0 {
                     // E_UNEXPECTED is returned when the bin is already empty.
-                    if hr as u32 == 0x8000_FFFF { "The Recycle Bin was already empty".into() } else { bail!("Could not empty the Recycle Bin (0x{:08X})", hr as u32) }
+                    if hr as u32 == 0x8000_FFFF {
+                        "The Recycle Bin was already empty".into()
+                    } else {
+                        bail!("Could not empty the Recycle Bin (0x{:08X})", hr as u32)
+                    }
                 } else {
                     "Emptied the Recycle Bin".into()
                 }
@@ -351,7 +408,11 @@ mod imp {
                 std::process::Command::new("explorer.exe").arg(&path).spawn().context("starting Explorer")?;
                 format!("Opened {path}")
             }
-            SystemOp::KeepAwake { .. } | SystemOp::Speak { .. } | SystemOp::CopyText { .. } | SystemOp::ShowDesktop | SystemOp::Screenshot { .. } => {
+            SystemOp::KeepAwake { .. }
+            | SystemOp::Speak { .. }
+            | SystemOp::CopyText { .. }
+            | SystemOp::ShowDesktop
+            | SystemOp::Screenshot { .. } => {
                 return Err(anyhow!("internal: async action routed to blocking path"));
             }
         })

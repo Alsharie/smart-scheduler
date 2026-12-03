@@ -32,8 +32,7 @@ impl ActionOutput {
     }
 }
 
-#[derive(Debug)]
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct ActionFailure {
     pub message: String,
     pub output: Option<String>,
@@ -79,7 +78,15 @@ pub struct Exec<'a> {
 }
 
 impl Exec<'_> {
-    fn log(&self, level: LogLevel, idx: Option<usize>, name: Option<&str>, msg: &str, output: Option<&str>, dur: Option<i64>) {
+    fn log(
+        &self,
+        level: LogLevel,
+        idx: Option<usize>,
+        name: Option<&str>,
+        msg: &str,
+        output: Option<&str>,
+        dur: Option<i64>,
+    ) {
         if let Err(e) = self.inner.db.add_log(self.run_id, level, idx, name, msg, output, dur) {
             log::error!("failed to write run log: {e:#}");
         }
@@ -98,7 +105,11 @@ impl Exec<'_> {
     }
 
     /// Run a list of steps. Boxed so `RunTask` can recurse into another task.
-    pub fn run_steps<'b>(&'b mut self, steps: &'b [Step], prefix: &'b str) -> Pin<Box<dyn Future<Output = StepsOutcome> + Send + 'b>> {
+    pub fn run_steps<'b>(
+        &'b mut self,
+        steps: &'b [Step],
+        prefix: &'b str,
+    ) -> Pin<Box<dyn Future<Output = StepsOutcome> + Send + 'b>> {
         Box::pin(async move {
             let mut out = StepsOutcome::default();
             let mut prev_ok = true;
@@ -118,7 +129,14 @@ impl Exec<'_> {
                 if let Some(cond) = &step.condition {
                     let (pass, why) = crate::conditions::evaluate(cond, prev_ok, &self.ctx).await;
                     if !pass {
-                        self.log(LogLevel::Info, idx, Some(&name), &format!("Skipped: condition not met ({why})"), None, None);
+                        self.log(
+                            LogLevel::Info,
+                            idx,
+                            Some(&name),
+                            &format!("Skipped: condition not met ({why})"),
+                            None,
+                            None,
+                        );
                         continue;
                     }
                 }
@@ -130,7 +148,10 @@ impl Exec<'_> {
                 let result = if !perms.allows(kind) {
                     Err((
                         ActionFailure {
-                            message: format!("Blocked: \"{}\" permission is turned off in Settings → Permissions", permission_label(kind)),
+                            message: format!(
+                                "Blocked: \"{}\" permission is turned off in Settings → Permissions",
+                                permission_label(kind)
+                            ),
                             ..Default::default()
                         },
                         0,
@@ -142,7 +163,12 @@ impl Exec<'_> {
                 match result {
                     Ok((o, ms)) => {
                         self.log(LogLevel::Success, idx, Some(&name), &o.message, o.output.as_deref(), Some(ms));
-                        let vars = StepVars { output: o.value.unwrap_or(o.message), status: o.status, exit_code: o.exit_code, ok: true };
+                        let vars = StepVars {
+                            output: o.value.unwrap_or(o.message),
+                            status: o.status,
+                            exit_code: o.exit_code,
+                            ok: true,
+                        };
                         self.record(idx, vars);
                         out.ok += 1;
                         prev_ok = true;
@@ -162,7 +188,14 @@ impl Exec<'_> {
                         }
                         prev_ok = false;
                         if step.continue_on_error {
-                            self.log(LogLevel::Warning, idx, Some(&name), &format!("{} (continuing)", f.message), f.output.as_deref(), Some(ms));
+                            self.log(
+                                LogLevel::Warning,
+                                idx,
+                                Some(&name),
+                                &format!("{} (continuing)", f.message),
+                                f.output.as_deref(),
+                                Some(ms),
+                            );
                             out.soft_failures += 1;
                         } else {
                             self.log(LogLevel::Error, idx, Some(&name), &f.message, f.output.as_deref(), Some(ms));
@@ -177,7 +210,12 @@ impl Exec<'_> {
         })
     }
 
-    async fn run_with_retries(&mut self, step: &Step, name: &str, idx: Option<usize>) -> Result<(ActionOutput, i64), (ActionFailure, i64)> {
+    async fn run_with_retries(
+        &mut self,
+        step: &Step,
+        name: &str,
+        idx: Option<usize>,
+    ) -> Result<(ActionOutput, i64), (ActionFailure, i64)> {
         let attempts = if step.action.is_retryable() { self.options.retry_count + 1 } else { 1 };
         let mut attempt = 1;
         loop {
@@ -256,7 +294,12 @@ impl Exec<'_> {
             Action::RunScript { path, args, interpreter, working_dir, timeout_secs } => {
                 let p = self.path(path)?;
                 let bypass = self.inner.settings().permissions.powershell_bypass;
-                let cmd = crate::platform::script_command(*interpreter, &p.to_string_lossy(), &crate::vars::expand_static(args, &self.ctx), bypass)?;
+                let cmd = crate::platform::script_command(
+                    *interpreter,
+                    &p.to_string_lossy(),
+                    &crate::vars::expand_static(args, &self.ctx),
+                    bypass,
+                )?;
                 let wd = if working_dir.trim().is_empty() {
                     p.parent().map(|d| d.to_string_lossy().to_string()).unwrap_or_default()
                 } else {
@@ -273,7 +316,9 @@ impl Exec<'_> {
                     self.check_target(&p)?;
                 }
                 if let Some(parent) = p.parent() {
-                    tokio::fs::create_dir_all(parent).await.with_context(|| format!("creating {}", parent.display()))?;
+                    tokio::fs::create_dir_all(parent)
+                        .await
+                        .with_context(|| format!("creating {}", parent.display()))?;
                 }
                 tokio::fs::write(&p, self.text(content)).await.with_context(|| format!("writing {}", p.display()))?;
                 Ok(ActionOutput::msg(format!("Created {}", p.display())))
@@ -282,10 +327,18 @@ impl Exec<'_> {
                 let p = self.path(path)?;
                 let existed = p.is_dir();
                 tokio::fs::create_dir_all(&p).await.with_context(|| format!("creating {}", p.display()))?;
-                Ok(ActionOutput::msg(if existed { format!("{} already exists", p.display()) } else { format!("Created {}", p.display()) }))
+                Ok(ActionOutput::msg(if existed {
+                    format!("{} already exists", p.display())
+                } else {
+                    format!("Created {}", p.display())
+                }))
             }
-            Action::CopyPath { source, destination, overwrite } => self.copy_or_move(source, destination, *overwrite, false).await,
-            Action::MovePath { source, destination, overwrite } => self.copy_or_move(source, destination, *overwrite, true).await,
+            Action::CopyPath { source, destination, overwrite } => {
+                self.copy_or_move(source, destination, *overwrite, false).await
+            }
+            Action::MovePath { source, destination, overwrite } => {
+                self.copy_or_move(source, destination, *overwrite, true).await
+            }
             Action::RenamePath { path, new_name } => {
                 let p = self.path(path)?;
                 let new_name = self.text(new_name);
@@ -349,7 +402,11 @@ impl Exec<'_> {
                 let (branch, label) = if pass { (then_steps, "Then") } else { (else_steps, "Otherwise") };
                 let head = format!("{why}? {}", if pass { "Yes" } else { "No" });
                 if branch.is_empty() {
-                    return Ok(ActionOutput { message: format!("{head}, nothing to do"), value: Some(String::new()), ..Default::default() });
+                    return Ok(ActionOutput {
+                        message: format!("{head}, nothing to do"),
+                        value: Some(String::new()),
+                        ..Default::default()
+                    });
                 }
                 let outcome = self.run_steps(branch, &format!("{base}{label} › ")).await;
                 self.block_result(outcome, format!("{head}, so the \"{label}\" steps ran"))
@@ -368,9 +425,15 @@ impl Exec<'_> {
                 let (token, a2, d2, ow) = (self.cancel.clone(), a.clone(), d.clone(), *overwrite);
                 match tokio::task::spawn_blocking(move || crate::archive::unzip(&a2, &d2, ow, &token)).await? {
                     Ok(s) => {
-                        let skipped = if s.skipped > 0 { format!(", skipped {} existing", s.skipped) } else { String::new() };
+                        let skipped =
+                            if s.skipped > 0 { format!(", skipped {} existing", s.skipped) } else { String::new() };
                         Ok(ActionOutput {
-                            message: format!("Extracted {} file(s) ({}) to {}{skipped}", s.files, crate::archive::human_bytes(s.bytes), d.display()),
+                            message: format!(
+                                "Extracted {} file(s) ({}) to {}{skipped}",
+                                s.files,
+                                crate::archive::human_bytes(s.bytes),
+                                d.display()
+                            ),
                             value: Some(d.to_string_lossy().to_string()),
                             ..Default::default()
                         })
@@ -397,10 +460,23 @@ impl Exec<'_> {
         }
         let last = self.ctx.prev.clone().unwrap_or_default();
         if let Some(e) = outcome.fatal {
-            return Err(ActionFailure { message: e, value: Some(last.output), status: last.status, exit_code: last.exit_code, ..Default::default() });
+            return Err(ActionFailure {
+                message: e,
+                value: Some(last.output),
+                status: last.status,
+                exit_code: last.exit_code,
+                ..Default::default()
+            });
         }
-        let soft = if outcome.soft_failures > 0 { format!(" ({} with errors)", outcome.soft_failures) } else { String::new() };
-        Ok(ActionOutput { message: format!("{message}{soft}"), output: None, value: Some(last.output), status: last.status, exit_code: last.exit_code })
+        let soft =
+            if outcome.soft_failures > 0 { format!(" ({} with errors)", outcome.soft_failures) } else { String::new() };
+        Ok(ActionOutput {
+            message: format!("{message}{soft}"),
+            output: None,
+            value: Some(last.output),
+            status: last.status,
+            exit_code: last.exit_code,
+        })
     }
 
     async fn for_each(&mut self, source: &LoopSource, steps: &[Step], max_items: u32) -> ActionResult {
@@ -421,13 +497,22 @@ impl Exec<'_> {
                 let (rec, folders) = (*recursive, *include_folders);
                 tokio::task::spawn_blocking(move || list_files(&dir, &pats, rec, folders, limit + 1)).await??
             }
-            LoopSource::Lines { text } => self.text(text).lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect(),
+            LoopSource::Lines { text } => {
+                self.text(text).lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect()
+            }
         };
         if items.len() > limit {
-            return Err(anyhow!("Found more than {limit} items, which is over this step's limit. Raise the limit if that's expected.").into());
+            return Err(anyhow!(
+                "Found more than {limit} items, which is over this step's limit. Raise the limit if that's expected."
+            )
+            .into());
         }
         if items.is_empty() {
-            return Ok(ActionOutput { message: "No matching items, nothing to do".into(), value: Some(String::new()), ..Default::default() });
+            return Ok(ActionOutput {
+                message: "No matching items, nothing to do".into(),
+                value: Some(String::new()),
+                ..Default::default()
+            });
         }
 
         let saved = (self.ctx.item.take(), self.ctx.item_index);
@@ -517,7 +602,15 @@ impl Exec<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn ask(&self, title: &str, message: &str, choices: &[String], input: bool, default_answer: &str, timeout_secs: u32) -> ActionResult {
+    async fn ask(
+        &self,
+        title: &str,
+        message: &str,
+        choices: &[String],
+        input: bool,
+        default_answer: &str,
+        timeout_secs: u32,
+    ) -> ActionResult {
         let req = PromptRequest {
             id: uuid::Uuid::new_v4().to_string(),
             run_id: self.run_id,
@@ -543,7 +636,11 @@ impl Exec<'_> {
             TimedOut,
             Cancelled,
         }
-        let wait = if timeout_secs == 0 { Duration::from_secs(60 * 60 * 24 * 30) } else { Duration::from_secs(timeout_secs as u64) };
+        let wait = if timeout_secs == 0 {
+            Duration::from_secs(60 * 60 * 24 * 30)
+        } else {
+            Duration::from_secs(timeout_secs as u64)
+        };
         let outcome = tokio::select! {
             r = rx => match r { Ok(Some(a)) => Outcome::Answer(a), _ => Outcome::Dismissed },
             _ = self.cancel.cancelled() => Outcome::Cancelled,
@@ -552,7 +649,9 @@ impl Exec<'_> {
         self.inner.prompts.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
         self.inner.host.close_prompt(&id);
         match outcome {
-            Outcome::Answer(a) => Ok(ActionOutput { message: format!("Answered \"{a}\""), value: Some(a), ..Default::default() }),
+            Outcome::Answer(a) => {
+                Ok(ActionOutput { message: format!("Answered \"{a}\""), value: Some(a), ..Default::default() })
+            }
             Outcome::Dismissed => Err(anyhow!("The question was closed without an answer").into()),
             Outcome::Cancelled => Err(ActionFailure::cancelled()),
             Outcome::TimedOut if !default_answer.is_empty() => Ok(ActionOutput {
@@ -580,7 +679,8 @@ impl Exec<'_> {
         let x = |s: &str| crate::vars::expand_with_secrets(s, &self.ctx, &secrets);
 
         let url_text = x(url.trim());
-        let parsed = url::Url::parse(&url_text).map_err(|_| anyhow!("Invalid URL: {}", redact(&url_text, &secret_values)))?;
+        let parsed =
+            url::Url::parse(&url_text).map_err(|_| anyhow!("Invalid URL: {}", redact(&url_text, &secret_values)))?;
         if !matches!(parsed.scheme(), "http" | "https") {
             return Err(anyhow!("Only http and https addresses can be requested").into());
         }
@@ -634,21 +734,43 @@ impl Exec<'_> {
         }
 
         let text = redact(&String::from_utf8_lossy(&bytes[..bytes.len().min(1024 * 1024)]), &secret_values);
-        let size = if bytes.len() < 1024 { format!("{} B", bytes.len()) } else { format!("{:.1} KB", bytes.len() as f64 / 1024.0) };
+        let size = if bytes.len() < 1024 {
+            format!("{} B", bytes.len())
+        } else {
+            format!("{:.1} KB", bytes.len() as f64 / 1024.0)
+        };
         let summary = format!("{} {shown_url} -> {} ({ms} ms, {size})", method.as_str(), status);
         let shown = if text.trim().is_empty() { None } else { Some(truncate(&text, MAX_OUTPUT)) };
         if fail_on_error_status && (status.is_client_error() || status.is_server_error()) {
-            return Err(ActionFailure { message: summary, output: shown, value: Some(text), status: Some(status.as_u16()), ..Default::default() });
+            return Err(ActionFailure {
+                message: summary,
+                output: shown,
+                value: Some(text),
+                status: Some(status.as_u16()),
+                ..Default::default()
+            });
         }
-        Ok(ActionOutput { message: summary, output: shown, value: Some(text), status: Some(status.as_u16()), exit_code: None })
+        Ok(ActionOutput {
+            message: summary,
+            output: shown,
+            value: Some(text),
+            status: Some(status.as_u16()),
+            exit_code: None,
+        })
     }
 
     /// Expand variables in a system action's paths and text.
     fn resolve_system(&self, op: &SystemOp) -> Result<SystemOp, ActionFailure> {
         Ok(match op.clone() {
-            SystemOp::SetWallpaper { path } => SystemOp::SetWallpaper { path: self.path(&path)?.to_string_lossy().to_string() },
-            SystemOp::Screenshot { folder } => SystemOp::Screenshot { folder: self.path(&folder)?.to_string_lossy().to_string() },
-            SystemOp::OpenFolder { path } => SystemOp::OpenFolder { path: self.path(&path)?.to_string_lossy().to_string() },
+            SystemOp::SetWallpaper { path } => {
+                SystemOp::SetWallpaper { path: self.path(&path)?.to_string_lossy().to_string() }
+            }
+            SystemOp::Screenshot { folder } => {
+                SystemOp::Screenshot { folder: self.path(&folder)?.to_string_lossy().to_string() }
+            }
+            SystemOp::OpenFolder { path } => {
+                SystemOp::OpenFolder { path: self.path(&path)?.to_string_lossy().to_string() }
+            }
             SystemOp::Speak { text } => SystemOp::Speak { text: self.text(&text) },
             SystemOp::CopyText { text } => SystemOp::CopyText { text: self.text(&text) },
             other => other,
@@ -659,7 +781,13 @@ impl Exec<'_> {
         crate::safety::check_destructive_target(p, &self.inner.data_dir).map_err(|e| anyhow!(e).into())
     }
 
-    async fn run_process(&self, mut cmd: tokio::process::Command, working_dir: &str, timeout_secs: u32, label: &str) -> ActionResult {
+    async fn run_process(
+        &self,
+        mut cmd: tokio::process::Command,
+        working_dir: &str,
+        timeout_secs: u32,
+        label: &str,
+    ) -> ActionResult {
         let wd = self.text(working_dir);
         if !wd.trim().is_empty() {
             let wd = crate::platform::expand_env(wd.trim());
@@ -681,7 +809,11 @@ impl Exec<'_> {
             .kill_on_drop(true);
         let child = cmd.spawn().map_err(|e| anyhow!("Could not start {label}: {e}"))?;
         let pid = child.id();
-        let timeout = if timeout_secs == 0 { Duration::from_secs(60 * 60 * 24) } else { Duration::from_secs(timeout_secs as u64) };
+        let timeout = if timeout_secs == 0 {
+            Duration::from_secs(60 * 60 * 24)
+        } else {
+            Duration::from_secs(timeout_secs as u64)
+        };
 
         let result = tokio::select! {
             r = child.wait_with_output() => Some(r),
@@ -711,11 +843,25 @@ impl Exec<'_> {
         let code = out.status.code();
         let stdout = truncate(&redact(crate::platform::decode(&out.stdout).trim(), &secrets), 1024 * 1024);
         if out.status.success() {
-            Ok(ActionOutput { message: format!("{label} finished (exit code 0)"), output, value: Some(stdout), status: None, exit_code: code })
+            Ok(ActionOutput {
+                message: format!("{label} finished (exit code 0)"),
+                output,
+                value: Some(stdout),
+                status: None,
+                exit_code: code,
+            })
         } else {
-            let first_err = err.lines().map(str::trim).find(|l| !l.is_empty()).map(|l| format!(": {}", redact(l, &secrets))).unwrap_or_default();
+            let first_err = err
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .map(|l| format!(": {}", redact(l, &secrets)))
+                .unwrap_or_default();
             Err(ActionFailure {
-                message: format!("{label} failed with exit code {}{first_err}", code.map(|c| c.to_string()).unwrap_or_else(|| "?".into())),
+                message: format!(
+                    "{label} failed with exit code {}{first_err}",
+                    code.map(|c| c.to_string()).unwrap_or_else(|| "?".into())
+                ),
                 output,
                 value: Some(stdout),
                 exit_code: code,
@@ -782,7 +928,11 @@ impl Exec<'_> {
                         return Ok(());
                     }
                     copy_recursive(&s, &t)?;
-                    if s.is_dir() { std::fs::remove_dir_all(&s)? } else { std::fs::remove_file(&s)? }
+                    if s.is_dir() {
+                        std::fs::remove_dir_all(&s)?
+                    } else {
+                        std::fs::remove_file(&s)?
+                    }
                     Ok(())
                 } else {
                     copy_recursive(&s, &t)
@@ -802,7 +952,9 @@ impl Exec<'_> {
     async fn delete(&self, path: &str, recursive: bool, permanent: bool, older_than_days: u32) -> ActionResult {
         let sources = match self.expand_sources(path) {
             Ok(s) => s,
-            Err(_) if !path.contains(['*', '?']) => return Ok(ActionOutput::msg("Nothing to delete (path does not exist)")),
+            Err(_) if !path.contains(['*', '?']) => {
+                return Ok(ActionOutput::msg("Nothing to delete (path does not exist)"))
+            }
             Err(e) => return Err(e),
         };
         let cutoff = SystemTime::now() - Duration::from_secs(older_than_days as u64 * 86_400);
@@ -816,7 +968,11 @@ impl Exec<'_> {
                 }
             }
             if p.is_dir() && !recursive && std::fs::read_dir(&p).map(|mut d| d.next().is_some()).unwrap_or(false) {
-                return Err(anyhow!("{} is a folder with contents — enable \"Include folder contents\" to delete it", p.display()).into());
+                return Err(anyhow!(
+                    "{} is a folder with contents — enable \"Include folder contents\" to delete it",
+                    p.display()
+                )
+                .into());
             }
             targets.push(p);
         }
@@ -828,7 +984,11 @@ impl Exec<'_> {
         tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
             if permanent {
                 for p in &targets {
-                    if p.is_dir() { std::fs::remove_dir_all(p)? } else { std::fs::remove_file(p)? }
+                    if p.is_dir() {
+                        std::fs::remove_dir_all(p)?
+                    } else {
+                        std::fs::remove_file(p)?
+                    }
                 }
                 Ok(())
             } else {
@@ -850,12 +1010,15 @@ impl Exec<'_> {
         if self.stack.len() >= MAX_NESTING {
             return Err(anyhow!("Too many nested workflows (max {MAX_NESTING})").into());
         }
-        let task = self.inner.db.get_task(task_id)?.ok_or_else(|| anyhow!("Workflow task {task_id} no longer exists"))?;
+        let task =
+            self.inner.db.get_task(task_id)?.ok_or_else(|| anyhow!("Workflow task {task_id} no longer exists"))?;
         if task.load_error.is_some() {
             return Err(anyhow!("Workflow \"{}\": {}", task.name, crate::engine::UNREADABLE).into());
         }
         if !task.is_approved() {
-            return Err(anyhow!("Workflow \"{}\" has unapproved changes — review it before it can run", task.name).into());
+            return Err(
+                anyhow!("Workflow \"{}\" has unapproved changes — review it before it can run", task.name).into()
+            );
         }
         self.stack.push(task.id.clone());
         let prefix = format!("{} › ", task.name);
@@ -870,7 +1033,11 @@ impl Exec<'_> {
                 "Workflow \"{}\" finished ({} step(s) ok{})",
                 task.name,
                 outcome.ok,
-                if outcome.soft_failures > 0 { format!(", {} with errors", outcome.soft_failures) } else { String::new() }
+                if outcome.soft_failures > 0 {
+                    format!(", {} with errors", outcome.soft_failures)
+                } else {
+                    String::new()
+                }
             ))),
         }
     }
@@ -900,13 +1067,20 @@ pub async fn sleep_or_cancel(cancel: &CancellationToken, d: Duration) -> bool {
 
 /// Files (and optionally folders) in `dir` whose names match any pattern, sorted.
 /// Stops after `cap` items so a huge folder can't stall the run.
-fn list_files(dir: &Path, pats: &[glob::Pattern], recursive: bool, include_folders: bool, cap: usize) -> anyhow::Result<Vec<String>> {
+fn list_files(
+    dir: &Path,
+    pats: &[glob::Pattern],
+    recursive: bool,
+    include_folders: bool,
+    cap: usize,
+) -> anyhow::Result<Vec<String>> {
     let opts = glob::MatchOptions { case_sensitive: !cfg!(windows), ..Default::default() };
     let matches = |name: &str| pats.is_empty() || pats.iter().any(|p| p.matches_with(name, opts));
     let mut out = Vec::new();
     let mut dirs = vec![dir.to_path_buf()];
     while let Some(d) = dirs.pop() {
-        let mut entries: Vec<_> = std::fs::read_dir(&d).with_context(|| format!("reading {}", d.display()))?.filter_map(Result::ok).collect();
+        let mut entries: Vec<_> =
+            std::fs::read_dir(&d).with_context(|| format!("reading {}", d.display()))?.filter_map(Result::ok).collect();
         entries.sort_by_key(|e| e.file_name());
         for e in entries {
             let Ok(ft) = e.file_type() else { continue };
@@ -933,8 +1107,16 @@ fn list_files(dir: &Path, pats: &[glob::Pattern], recursive: bool, include_folde
 /// Short label for a loop item in logs: the file name, or the start of a line.
 fn item_label(item: &str) -> String {
     let p = Path::new(item);
-    let name = if p.is_absolute() { p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| item.to_string()) } else { item.to_string() };
-    if name.chars().count() > 40 { format!("{}…", name.chars().take(40).collect::<String>()) } else { name }
+    let name = if p.is_absolute() {
+        p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| item.to_string())
+    } else {
+        item.to_string()
+    };
+    if name.chars().count() > 40 {
+        format!("{}…", name.chars().take(40).collect::<String>())
+    } else {
+        name
+    }
 }
 
 fn copy_recursive(src: &Path, dst: &Path) -> anyhow::Result<()> {

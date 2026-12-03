@@ -204,7 +204,8 @@ impl Engine {
             match self.inner.db.list_tasks() {
                 Ok(tasks) => {
                     let paused = self.inner.settings().paused;
-                    for task in tasks.into_iter().filter(|t| t.enabled && t.triggers.iter().any(Trigger::is_time_based)) {
+                    for task in tasks.into_iter().filter(|t| t.enabled && t.triggers.iter().any(Trigger::is_time_based))
+                    {
                         match task.next_run_at {
                             None => {
                                 if let Some(next) = crate::schedule::next_run(&task.triggers, now) {
@@ -283,7 +284,11 @@ impl Engine {
                         }
                     }
                     if e.inner.settings().paused {
-                        e.inner.event(LogLevel::Info, &format!("Skipped \"{}\" ({source}) — automations are paused", task.name), Some(&task.id));
+                        e.inner.event(
+                            LogLevel::Info,
+                            &format!("Skipped \"{}\" ({source}) — automations are paused", task.name),
+                            Some(&task.id),
+                        );
                         return;
                     }
                     let ctx = RunContext { source: source.into(), ..Default::default() };
@@ -313,7 +318,9 @@ impl Engine {
             }
             let days = self.inner.settings().log_retention_days;
             match self.inner.db.prune(days) {
-                Ok(n) if n > 0 => self.inner.event(LogLevel::Info, &format!("Log retention: removed {n} old run(s)"), None),
+                Ok(n) if n > 0 => {
+                    self.inner.event(LogLevel::Info, &format!("Log retention: removed {n} old run(s)"), None)
+                }
                 Err(e) => log::error!("prune failed: {e:#}"),
                 _ => {}
             }
@@ -436,7 +443,10 @@ impl Engine {
         let s = inner.settings();
         match status {
             RunStatus::Failed if s.notify_on_failure => {
-                inner.host.notify(&format!("“{}” failed", task.name), error.as_deref().unwrap_or("See execution history for details"));
+                inner.host.notify(
+                    &format!("“{}” failed", task.name),
+                    error.as_deref().unwrap_or("See execution history for details"),
+                );
             }
             RunStatus::Success | RunStatus::Partial if s.notify_on_success => {
                 inner.host.notify(&format!("“{}” finished", task.name), &summary);
@@ -579,7 +589,12 @@ impl Engine {
         self.inner.db.upsert_task(&task)?;
         self.inner.event(
             LogLevel::Info,
-            &format!("{} \"{}\"{}", if is_new { "Created" } else { "Updated" }, task.name, if task.is_approved() { "" } else { " (needs approval)" }),
+            &format!(
+                "{} \"{}\"{}",
+                if is_new { "Created" } else { "Updated" },
+                task.name,
+                if task.is_approved() { "" } else { " (needs approval)" }
+            ),
             Some(&task.id),
         );
         self.inner.task_changed();
@@ -607,7 +622,11 @@ impl Engine {
         }
         let next = if enabled { crate::schedule::next_run(&task.triggers, Utc::now()) } else { None };
         self.inner.db.set_enabled(id, enabled, next)?;
-        self.inner.event(LogLevel::Info, &format!("{} \"{}\"", if enabled { "Enabled" } else { "Disabled" }, task.name), Some(id));
+        self.inner.event(
+            LogLevel::Info,
+            &format!("{} \"{}\"", if enabled { "Enabled" } else { "Disabled" }, task.name),
+            Some(id),
+        );
         self.inner.task_changed();
         Ok(())
     }
@@ -691,8 +710,14 @@ impl Engine {
         };
         self.set_paused(true)?;
         crate::system_actions::abort_pending_shutdown();
-        self.inner.event(LogLevel::Error, &format!("Emergency stop: cancelled {n} running automation(s) and paused all schedules"), None);
-        self.inner.host.notify("Emergency stop", &format!("Stopped {n} running automation(s). All automations are paused."));
+        self.inner.event(
+            LogLevel::Error,
+            &format!("Emergency stop: cancelled {n} running automation(s) and paused all schedules"),
+            None,
+        );
+        self.inner
+            .host
+            .notify("Emergency stop", &format!("Stopped {n} running automation(s). All automations are paused."));
         Ok(n)
     }
 
@@ -889,7 +914,11 @@ impl Engine {
                 n += 1;
             }
         }
-        self.inner.event(LogLevel::Warning, &format!("Restored {n} task(s) from backup — review and approve them to run"), None);
+        self.inner.event(
+            LogLevel::Warning,
+            &format!("Restored {n} task(s) from backup — review and approve them to run"),
+            None,
+        );
         self.inner.task_changed();
         Ok(n)
     }

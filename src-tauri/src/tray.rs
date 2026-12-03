@@ -19,7 +19,15 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
-        &[&open, &status, &PredefinedMenuItem::separator(app)?, &pause, &stop, &PredefinedMenuItem::separator(app)?, &quit],
+        &[
+            &open,
+            &status,
+            &PredefinedMenuItem::separator(app)?,
+            &pause,
+            &stop,
+            &PredefinedMenuItem::separator(app)?,
+            &quit,
+        ],
     )?;
 
     let mut builder = TrayIconBuilder::with_id("main")

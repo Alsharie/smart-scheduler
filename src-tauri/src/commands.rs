@@ -126,7 +126,9 @@ pub fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings)
     let previous = state.engine.settings();
     // Validate side effects first so a bad hotkey doesn't leave settings half-applied.
     if previous.emergency_hotkey != settings.emergency_hotkey || previous.launcher_hotkey != settings.launcher_hotkey {
-        if let Err(e) = crate::sync_shortcuts_with(&app, Some(&settings.emergency_hotkey), Some(&settings.launcher_hotkey)) {
+        if let Err(e) =
+            crate::sync_shortcuts_with(&app, Some(&settings.emergency_hotkey), Some(&settings.launcher_hotkey))
+        {
             let _ = crate::sync_shortcuts_with(&app, Some(&previous.emergency_hotkey), Some(&previous.launcher_hotkey));
             return Err(e);
         }
@@ -138,7 +140,11 @@ pub fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings)
 }
 
 #[tauri::command]
-pub fn preview_schedule(state: State<AppState>, triggers: Vec<Trigger>, count: Option<usize>) -> Vec<chrono::DateTime<chrono::Utc>> {
+pub fn preview_schedule(
+    state: State<AppState>,
+    triggers: Vec<Trigger>,
+    count: Option<usize>,
+) -> Vec<chrono::DateTime<chrono::Utc>> {
     state.engine.preview(&triggers, count.unwrap_or(5))
 }
 
@@ -290,7 +296,6 @@ pub fn report_ui_error(window: tauri::WebviewWindow, message: String, detail: Op
     }
     log::error!(target: "ui", "[window {}] {text}", window.label());
 }
-
 
 #[tauri::command]
 pub fn get_prompt(state: State<AppState>, id: String) -> Option<PromptRequest> {

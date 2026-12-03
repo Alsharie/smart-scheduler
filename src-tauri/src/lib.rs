@@ -195,7 +195,9 @@ pub fn sync_shortcuts_with(app: &AppHandle, emergency: Option<&str>, launcher: O
             }
         }) {
             if result.is_ok() {
-                result = Err(format!("Could not register the launcher shortcut \"{launcher}\": {e}. Another app may be using it."));
+                result = Err(format!(
+                    "Could not register the launcher shortcut \"{launcher}\": {e}. Another app may be using it."
+                ));
             }
             state.shortcut_signature.lock().unwrap_or_else(|e| e.into_inner()).clear();
         }
@@ -318,7 +320,11 @@ pub fn run() {
             let engine = Engine::start(StartOptions { data_dir, launched_at_login }, host)
                 .map_err(|e| format!("Failed to start the scheduler: {e:#}"))?;
             let settings = engine.settings();
-            app.manage(AppState { engine, hinted_tray: AtomicBool::new(false), shortcut_signature: Default::default() });
+            app.manage(AppState {
+                engine,
+                hinted_tray: AtomicBool::new(false),
+                shortcut_signature: Default::default(),
+            });
             app.manage(updates::UpdateState::default());
             updates::spawn_background_checks(handle.clone());
 

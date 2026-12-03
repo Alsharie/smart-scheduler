@@ -21,7 +21,10 @@ pub async fn evaluate(cond: &Condition, prev_ok: bool, ctx: &RunContext) -> (boo
         }
         Check::TimeBetween { start, end } => {
             let now = Local::now().time();
-            (time_between(now, *start, *end), format!("time is between {} and {}", start.format("%H:%M"), end.format("%H:%M")))
+            (
+                time_between(now, *start, *end),
+                format!("time is between {} and {}", start.format("%H:%M"), end.format("%H:%M")),
+            )
         }
         Check::DayOfWeek { days } => {
             let today = crate::schedule::weekday_index(Local::now().weekday());
@@ -40,7 +43,11 @@ pub async fn evaluate(cond: &Condition, prev_ok: bool, ctx: &RunContext) -> (boo
 
 fn short(s: &str) -> String {
     let s = s.trim();
-    if s.chars().count() > 60 { format!("{}…", s.chars().take(60).collect::<String>()) } else { s.to_string() }
+    if s.chars().count() > 60 {
+        format!("{}…", s.chars().take(60).collect::<String>())
+    } else {
+        s.to_string()
+    }
 }
 
 fn op_text(op: CompareOp) -> &'static str {
@@ -75,7 +82,11 @@ pub fn compare(l: &str, op: CompareOp, r: &str) -> bool {
 
 /// Half-open window [start, end); windows that cross midnight wrap around.
 pub fn time_between(now: NaiveTime, start: NaiveTime, end: NaiveTime) -> bool {
-    if start <= end { now >= start && now < end } else { now >= start || now < end }
+    if start <= end {
+        now >= start && now < end
+    } else {
+        now >= start || now < end
+    }
 }
 
 #[cfg(test)]

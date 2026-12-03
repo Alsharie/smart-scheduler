@@ -26,12 +26,25 @@ pub struct UnzipSummary {
 fn zip_time(path: &Path) -> Option<zip::DateTime> {
     let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
     let t: chrono::DateTime<Local> = modified.into();
-    zip::DateTime::from_date_and_time(t.year() as u16, t.month() as u8, t.day() as u8, t.hour() as u8, t.minute() as u8, t.second() as u8).ok()
+    zip::DateTime::from_date_and_time(
+        t.year() as u16,
+        t.month() as u8,
+        t.day() as u8,
+        t.hour() as u8,
+        t.minute() as u8,
+        t.second() as u8,
+    )
+    .ok()
 }
 
 /// Archive name for a path below `base`, always with forward slashes.
 fn entry_name(base: &Path, path: &Path) -> String {
-    path.strip_prefix(base).unwrap_or(path).components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/")
+    path.strip_prefix(base)
+        .unwrap_or(path)
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 /// Write `sources` (files or folders) into a new archive at `dest`. Folders are
@@ -65,13 +78,16 @@ pub fn zip(sources: &[PathBuf], dest: &Path, cancel: &CancellationToken) -> Resu
                 }
                 if meta.is_dir() {
                     zw.add_directory(format!("{name}/"), opts)?;
-                    let mut children: Vec<PathBuf> =
-                        std::fs::read_dir(&path).with_context(|| format!("reading {}", path.display()))?.filter_map(|e| e.ok().map(|e| e.path())).collect();
+                    let mut children: Vec<PathBuf> = std::fs::read_dir(&path)
+                        .with_context(|| format!("reading {}", path.display()))?
+                        .filter_map(|e| e.ok().map(|e| e.path()))
+                        .collect();
                     children.sort();
                     stack.extend(children.into_iter().rev());
                 } else if meta.is_file() {
                     zw.start_file(name, opts)?;
-                    let mut f = BufReader::new(File::open(&path).with_context(|| format!("opening {}", path.display()))?);
+                    let mut f =
+                        BufReader::new(File::open(&path).with_context(|| format!("opening {}", path.display()))?);
                     loop {
                         if cancel.is_cancelled() {
                             bail!("Cancelled");
@@ -113,7 +129,8 @@ pub fn zip(sources: &[PathBuf], dest: &Path, cancel: &CancellationToken) -> Resu
 /// ("zip slip") are rejected. Existing files are skipped unless `overwrite`.
 pub fn unzip(archive: &Path, dest: &Path, overwrite: bool, cancel: &CancellationToken) -> Result<UnzipSummary> {
     let file = File::open(archive).with_context(|| format!("opening {}", archive.display()))?;
-    let mut za = zip::ZipArchive::new(BufReader::new(file)).map_err(|e| anyhow!("{} is not a valid zip file: {e}", archive.display()))?;
+    let mut za = zip::ZipArchive::new(BufReader::new(file))
+        .map_err(|e| anyhow!("{} is not a valid zip file: {e}", archive.display()))?;
     std::fs::create_dir_all(dest).with_context(|| format!("creating {}", dest.display()))?;
     let mut summary = UnzipSummary::default();
     for i in 0..za.len() {
@@ -122,7 +139,10 @@ pub fn unzip(archive: &Path, dest: &Path, overwrite: bool, cancel: &Cancellation
         }
         let mut entry = za.by_index(i)?;
         let Some(rel) = entry.enclosed_name() else {
-            bail!("The archive contains an unsafe path ({}); nothing more was extracted", entry.name().unwrap_or_default());
+            bail!(
+                "The archive contains an unsafe path ({}); nothing more was extracted",
+                entry.name().unwrap_or_default()
+            );
         };
         let target = dest.join(rel);
         if entry.is_dir() {
@@ -137,7 +157,8 @@ pub fn unzip(archive: &Path, dest: &Path, overwrite: bool, cancel: &Cancellation
             std::fs::create_dir_all(parent)?;
         }
         let mut out = BufWriter::new(File::create(&target).with_context(|| format!("writing {}", target.display()))?);
-        summary.bytes += std::io::copy(&mut entry, &mut out).with_context(|| format!("extracting {}", target.display()))?;
+        summary.bytes +=
+            std::io::copy(&mut entry, &mut out).with_context(|| format!("extracting {}", target.display()))?;
         out.flush()?;
         summary.files += 1;
     }
@@ -152,7 +173,11 @@ pub fn human_bytes(n: u64) -> String {
         v /= 1024.0;
         u += 1;
     }
-    if u == 0 { format!("{n} B") } else { format!("{v:.1} {}", UNITS[u]) }
+    if u == 0 {
+        format!("{n} B")
+    } else {
+        format!("{v:.1} {}", UNITS[u])
+    }
 }
 
 #[cfg(test)]

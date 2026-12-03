@@ -32,13 +32,18 @@ pub fn describe(t: &Trigger) -> (String, String) {
                 FileEventKind::Removed => "is deleted",
             };
             let pat = if pattern.is_empty() { "a file".to_string() } else { format!("a {pattern} file") };
-            ("file".into(), format!("When {pat} {what} in {path}{}", if *recursive { " (incl. subfolders)" } else { "" }))
+            (
+                "file".into(),
+                format!("When {pat} {what} in {path}{}", if *recursive { " (incl. subfolders)" } else { "" }),
+            )
         }
         Trigger::SystemCondition { metric, comparison, threshold, sustain_secs, disk, .. } => {
             let m = match metric {
                 Metric::CpuPercent => "CPU usage".to_string(),
                 Metric::MemoryPercent => "Memory usage".to_string(),
-                Metric::DiskFreePercent => format!("Free space on {}", if disk.is_empty() { "system drive" } else { disk }),
+                Metric::DiskFreePercent => {
+                    format!("Free space on {}", if disk.is_empty() { "system drive" } else { disk })
+                }
                 Metric::IdleSeconds => "Idle time".to_string(),
             };
             let unit = if *metric == Metric::IdleSeconds { "s" } else { "%" };
@@ -66,7 +71,11 @@ pub fn describe(t: &Trigger) -> (String, String) {
             ("power".into(), text)
         }
         Trigger::Drive { event, label } => {
-            let what = if label.trim().is_empty() { "a USB drive or memory card".to_string() } else { format!("the drive \"{label}\"") };
+            let what = if label.trim().is_empty() {
+                "a USB drive or memory card".to_string()
+            } else {
+                format!("the drive \"{label}\"")
+            };
             let verb = if *event == DriveEvent::Connected { "is connected" } else { "is removed" };
             ("drive".into(), format!("When {what} {verb}"))
         }
@@ -86,7 +95,11 @@ pub fn describe(t: &Trigger) -> (String, String) {
 }
 
 fn delay_text(d: u32) -> String {
-    if d == 0 { String::new() } else { format!(" (after {d}s)") }
+    if d == 0 {
+        String::new()
+    } else {
+        format!(" (after {d}s)")
+    }
 }
 
 pub fn spawn(engine: Engine) {
@@ -149,7 +162,9 @@ async fn poll_loop(engine: Engine) {
 
     let mut procs = crate::platform::processes::new_system();
     let mut sys = System::new_with_specifics(
-        RefreshKind::nothing().with_cpu(CpuRefreshKind::nothing().with_usage()).with_memory(MemoryRefreshKind::nothing().with_ram()),
+        RefreshKind::nothing()
+            .with_cpu(CpuRefreshKind::nothing().with_usage())
+            .with_memory(MemoryRefreshKind::nothing().with_ram()),
     )
     .ok();
     let mut disks = Disks::new_with_refreshed_list().ok();
@@ -192,7 +207,9 @@ async fn poll_loop(engine: Engine) {
             continue;
         }
 
-        let wants_procs = tasks.iter().any(|t| t.triggers.iter().any(|tr| matches!(tr, Trigger::ProcessStarted { .. } | Trigger::ProcessStopped { .. })));
+        let wants_procs = tasks.iter().any(|t| {
+            t.triggers.iter().any(|tr| matches!(tr, Trigger::ProcessStarted { .. } | Trigger::ProcessStopped { .. }))
+        });
         let names = match (&mut procs, wants_procs) {
             (Some(p), true) => {
                 crate::platform::processes::refresh(p);
@@ -214,9 +231,10 @@ async fn poll_loop(engine: Engine) {
         tick += 1;
         let wants_net = tasks.iter().any(|t| t.triggers.iter().any(|tr| matches!(tr, Trigger::Network { .. })));
         let net_now = if wants_net && (tick % 3 == 1 || net_prev.is_none()) {
-            let (ssid, online) = tokio::task::spawn_blocking(|| (crate::platform::wifi_ssid(), crate::platform::internet_connected()))
-                .await
-                .unwrap_or((None, None));
+            let (ssid, online) =
+                tokio::task::spawn_blocking(|| (crate::platform::wifi_ssid(), crate::platform::internet_connected()))
+                    .await
+                    .unwrap_or((None, None));
             Some(NetState { ssid, online })
         } else {
             None
@@ -242,7 +260,9 @@ async fn poll_loop(engine: Engine) {
                             i.detail = Some(detail);
                         });
                         let Some(prev) = &net_prev else { continue };
-                        let matches_ssid = |s: &Option<String>| s.as_ref().is_some_and(|s| ssid.is_empty() || s.eq_ignore_ascii_case(ssid.trim()));
+                        let matches_ssid = |s: &Option<String>| {
+                            s.as_ref().is_some_and(|s| ssid.is_empty() || s.eq_ignore_ascii_case(ssid.trim()))
+                        };
                         let fired = match event {
                             NetworkEvent::WifiConnected => matches_ssid(&now.ssid) && prev.ssid != now.ssid,
                             NetworkEvent::WifiDisconnected => matches_ssid(&prev.ssid) && prev.ssid != now.ssid,
@@ -271,7 +291,13 @@ async fn poll_loop(engine: Engine) {
                         }
                         let detail = match battery {
                             Some(b) => format!("{} · battery {b}%", if on_ac { "Plugged in" } else { "On battery" }),
-                            None => if on_ac { "Plugged in".to_string() } else { "On battery".to_string() },
+                            None => {
+                                if on_ac {
+                                    "Plugged in".to_string()
+                                } else {
+                                    "On battery".to_string()
+                                }
+                            }
                         };
                         set_info(&engine, key.clone(), |i| {
                             i.active = true;
@@ -283,7 +309,9 @@ async fn poll_loop(engine: Engine) {
                             PowerEvent::Unplugged => prev_ac && !on_ac,
                             PowerEvent::BatteryBelow => {
                                 let t = *threshold;
-                                !on_ac && battery.is_some_and(|b| b < t) && (prev_ac || prev_batt.is_none_or(|p| p >= t))
+                                !on_ac
+                                    && battery.is_some_and(|b| b < t)
+                                    && (prev_ac || prev_batt.is_none_or(|p| p >= t))
                             }
                         };
                         if fired {
@@ -297,14 +325,22 @@ async fn poll_loop(engine: Engine) {
                         let now_running = names.contains(&target);
                         set_info(&engine, key.clone(), |i| {
                             i.active = true;
-                            i.detail = Some(if now_running { format!("{target} is running") } else { format!("{target} is not running") });
+                            i.detail = Some(if now_running {
+                                format!("{target} is running")
+                            } else {
+                                format!("{target} is not running")
+                            });
                         });
                         if let Some(prev) = &prev_names {
                             let was_running = prev.contains(&target);
                             let started = matches!(trig, Trigger::ProcessStarted { .. });
                             if (started && now_running && !was_running) || (!started && was_running && !now_running) {
                                 let source = if started { "process started" } else { "process exited" };
-                                let ctx = RunContext { source: source.into(), process: Some(target.clone()), ..Default::default() };
+                                let ctx = RunContext {
+                                    source: source.into(),
+                                    process: Some(target.clone()),
+                                    ..Default::default()
+                                };
                                 fire(&engine, &mut limiter, task, idx, source, ctx);
                             }
                         }
@@ -314,7 +350,11 @@ async fn poll_loop(engine: Engine) {
                             Metric::CpuPercent => sys.as_ref().map(|s| s.global_cpu_usage() as f64),
                             Metric::MemoryPercent => sys.as_ref().and_then(|s| {
                                 let total = s.total_memory();
-                                if total == 0 { None } else { Some(s.used_memory() as f64 * 100.0 / total as f64) }
+                                if total == 0 {
+                                    None
+                                } else {
+                                    Some(s.used_memory() as f64 * 100.0 / total as f64)
+                                }
                             }),
                             Metric::DiskFreePercent => disks.as_ref().and_then(|d| disk_free_percent(d, disk)),
                             Metric::IdleSeconds => crate::platform::idle_seconds().map(|s| s as f64),
@@ -335,7 +375,11 @@ async fn poll_loop(engine: Engine) {
                             Comparison::Above => value > *threshold,
                             Comparison::Below => value < *threshold,
                         };
-                        let st = cond_state.entry(key).or_insert(CondState { since: None, fired_this_episode: false, last_fire: None });
+                        let st = cond_state.entry(key).or_insert(CondState {
+                            since: None,
+                            fired_this_episode: false,
+                            last_fire: None,
+                        });
                         if !met {
                             st.since = None;
                             st.fired_this_episode = false;
@@ -343,7 +387,8 @@ async fn poll_loop(engine: Engine) {
                         }
                         let since = *st.since.get_or_insert_with(Instant::now);
                         let sustained = since.elapsed() >= Duration::from_secs(*sustain_secs as u64);
-                        let cooled = st.last_fire.is_none_or(|t| t.elapsed() >= Duration::from_secs(*cooldown_secs as u64));
+                        let cooled =
+                            st.last_fire.is_none_or(|t| t.elapsed() >= Duration::from_secs(*cooldown_secs as u64));
                         if sustained && cooled && !st.fired_this_episode {
                             st.fired_this_episode = true;
                             st.last_fire = Some(Instant::now());
@@ -369,7 +414,11 @@ async fn poll_loop(engine: Engine) {
 
 fn disk_free_percent(disks: &sysinfo::Disks, mount: &str) -> Option<f64> {
     let want = if mount.trim().is_empty() {
-        if cfg!(windows) { std::env::var("SystemDrive").map(|d| format!("{d}\\")).unwrap_or_else(|_| "C:\\".into()) } else { "/".into() }
+        if cfg!(windows) {
+            std::env::var("SystemDrive").map(|d| format!("{d}\\")).unwrap_or_else(|_| "C:\\".into())
+        } else {
+            "/".into()
+        }
     } else {
         mount.trim().to_string()
     };
@@ -527,7 +576,11 @@ fn publish_session(ev: SessionEvent) {
 }
 
 fn drive_text(root: &str, label: &str) -> String {
-    if label.is_empty() { root.to_string() } else { format!("{root} ({label})") }
+    if label.is_empty() {
+        root.to_string()
+    } else {
+        format!("{root} ({label})")
+    }
 }
 
 /// Drives added and removed between two snapshots (root → label).
@@ -559,13 +612,19 @@ async fn event_loop(engine: Engine) {
         if v != version {
             version = v;
             tasks = engine.list_tasks().unwrap_or_default();
-            tasks.retain(|t| t.enabled && t.triggers.iter().any(|tr| matches!(tr, Trigger::Drive { .. } | Trigger::Session { .. })));
+            tasks.retain(|t| {
+                t.enabled && t.triggers.iter().any(|tr| matches!(tr, Trigger::Drive { .. } | Trigger::Session { .. }))
+            });
             for task in &tasks {
                 for (idx, trig) in task.triggers.iter().enumerate() {
                     if matches!(trig, Trigger::Session { .. }) {
                         set_info(&engine, (task.id.clone(), idx), |i| {
                             i.active = session_ok;
-                            i.detail = Some(if session_ok { "Listening".into() } else { "Not available on this system yet".into() });
+                            i.detail = Some(if session_ok {
+                                "Listening".into()
+                            } else {
+                                "Not available on this system yet".into()
+                            });
                         });
                     }
                 }
@@ -649,12 +708,16 @@ mod tests {
 
     #[test]
     fn detects_added_and_removed_drives() {
-        let prev: HashMap<String, String> = [("C:\\".to_string(), "Windows".to_string()), ("E:\\".to_string(), "OLD".to_string())].into();
-        let now: HashMap<String, String> = [("C:\\".to_string(), "Windows".to_string()), ("F:\\".to_string(), "CAMERA".to_string())].into();
+        let prev: HashMap<String, String> =
+            [("C:\\".to_string(), "Windows".to_string()), ("E:\\".to_string(), "OLD".to_string())].into();
+        let now: HashMap<String, String> =
+            [("C:\\".to_string(), "Windows".to_string()), ("F:\\".to_string(), "CAMERA".to_string())].into();
         let changes = drive_changes(&prev, &now);
         assert_eq!(changes.len(), 2);
         assert!(changes.iter().any(|c| matches!(c, SystemEvent::Drive { event: DriveEvent::Connected, root, label } if root == "F:\\" && label == "CAMERA")));
-        assert!(changes.iter().any(|c| matches!(c, SystemEvent::Drive { event: DriveEvent::Removed, root, .. } if root == "E:\\")));
+        assert!(changes
+            .iter()
+            .any(|c| matches!(c, SystemEvent::Drive { event: DriveEvent::Removed, root, .. } if root == "E:\\")));
         assert!(drive_changes(&now, &now).is_empty());
     }
 }

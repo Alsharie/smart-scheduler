@@ -361,7 +361,9 @@ pub enum Action {
         #[serde(default)]
         force: bool,
     },
-    OpenUrl { url: String },
+    OpenUrl {
+        url: String,
+    },
     RunCommand {
         command: String,
         shell: Shell,
@@ -388,7 +390,9 @@ pub enum Action {
         #[serde(default)]
         overwrite: bool,
     },
-    CreateFolder { path: String },
+    CreateFolder {
+        path: String,
+    },
     CopyPath {
         source: String,
         destination: String,
@@ -401,7 +405,10 @@ pub enum Action {
         #[serde(default)]
         overwrite: bool,
     },
-    RenamePath { path: String, new_name: String },
+    RenamePath {
+        path: String,
+        new_name: String,
+    },
     DeletePath {
         path: String,
         #[serde(default)]
@@ -423,11 +430,20 @@ pub enum Action {
         #[serde(default)]
         path: String,
     },
-    RunTask { task_id: String },
-    Service { name: String, operation: ServiceOperation },
-    Wait { seconds: u32 },
+    RunTask {
+        task_id: String,
+    },
+    Service {
+        name: String,
+        operation: ServiceOperation,
+    },
+    Wait {
+        seconds: u32,
+    },
     /// A prebuilt system action (power, sound, display, maintenance, …).
-    System { op: SystemOp },
+    System {
+        op: SystemOp,
+    },
     /// Call a web API or webhook.
     HttpRequest {
         method: HttpMethod,
@@ -569,18 +585,28 @@ pub enum SystemOp {
     },
     CancelShutdown,
     TurnOffDisplay,
-    KeepAwake { minutes: u32 },
+    KeepAwake {
+        minutes: u32,
+    },
     // Sound & media
-    SetVolume { percent: u8 },
+    SetVolume {
+        percent: u8,
+    },
     Mute,
     Unmute,
     MediaPlayPause,
     MediaNext,
     MediaPrevious,
-    Speak { text: String },
+    Speak {
+        text: String,
+    },
     // Display
-    SetTheme { dark: bool },
-    SetWallpaper { path: String },
+    SetTheme {
+        dark: bool,
+    },
+    SetWallpaper {
+        path: String,
+    },
     ShowDesktop,
     // Maintenance
     EmptyRecycleBin,
@@ -591,11 +617,19 @@ pub enum SystemOp {
     FlushDns,
     // Network
     WifiDisconnect,
-    WifiConnect { profile: String },
+    WifiConnect {
+        profile: String,
+    },
     // Productivity
-    Screenshot { folder: String },
-    OpenFolder { path: String },
-    CopyText { text: String },
+    Screenshot {
+        folder: String,
+    },
+    OpenFolder {
+        path: String,
+    },
+    CopyText {
+        text: String,
+    },
 }
 
 fn default_power_delay() -> u32 {
@@ -611,9 +645,11 @@ impl SystemOp {
             SystemOp::EmptyRecycleBin | SystemOp::ClearTempFiles { .. } => PermissionKind::Delete,
             SystemOp::Screenshot { .. } => PermissionKind::Files,
             SystemOp::OpenFolder { .. } => PermissionKind::Apps,
-            SystemOp::CopyText { .. } | SystemOp::Speak { .. } | SystemOp::MediaPlayPause | SystemOp::MediaNext | SystemOp::MediaPrevious => {
-                PermissionKind::None
-            }
+            SystemOp::CopyText { .. }
+            | SystemOp::Speak { .. }
+            | SystemOp::MediaPlayPause
+            | SystemOp::MediaNext
+            | SystemOp::MediaPrevious => PermissionKind::None,
             _ => PermissionKind::System,
         }
     }
@@ -644,7 +680,9 @@ impl SystemOp {
             SystemOp::SetWallpaper { path } => format!("Set wallpaper to {path}"),
             SystemOp::ShowDesktop => "Minimize all windows".into(),
             SystemOp::EmptyRecycleBin => "Empty the Recycle Bin".into(),
-            SystemOp::ClearTempFiles { older_than_days } => format!("Delete temporary files older than {older_than_days} days"),
+            SystemOp::ClearTempFiles { older_than_days } => {
+                format!("Delete temporary files older than {older_than_days} days")
+            }
             SystemOp::FlushDns => "Flush the DNS cache".into(),
             SystemOp::WifiDisconnect => "Disconnect Wi-Fi".into(),
             SystemOp::WifiConnect { profile } => format!("Connect to Wi-Fi \"{profile}\""),
@@ -703,7 +741,11 @@ impl Action {
     pub fn describe(&self) -> String {
         match self {
             Action::OpenApp { path, args, .. } => {
-                if args.is_empty() { format!("Open {path}") } else { format!("Open {path} {args}") }
+                if args.is_empty() {
+                    format!("Open {path}")
+                } else {
+                    format!("Open {path} {args}")
+                }
             }
             Action::CloseApp { process, force } => {
                 format!("{} {process}", if *force { "Force-close" } else { "Close" })
@@ -721,7 +763,11 @@ impl Action {
             }
             Action::Notify { title, .. } => format!("Notify \"{title}\""),
             Action::PlaySound { path } => {
-                if path.is_empty() { "Play chime".into() } else { format!("Play {path}") }
+                if path.is_empty() {
+                    "Play chime".into()
+                } else {
+                    format!("Play {path}")
+                }
             }
             Action::RunTask { task_id } => format!("Run task {task_id}"),
             Action::Service { name, operation } => format!("{operation:?} service {name}"),
@@ -731,7 +777,11 @@ impl Action {
             Action::Ask { title, .. } => format!("Ask \"{title}\""),
             Action::If { .. } => "If / otherwise".into(),
             Action::ForEach { source: LoopSource::Files { folder, pattern, .. }, .. } => {
-                if pattern.trim().is_empty() { format!("For each file in {folder}") } else { format!("For each {pattern} in {folder}") }
+                if pattern.trim().is_empty() {
+                    format!("For each file in {folder}")
+                } else {
+                    format!("For each {pattern} in {folder}")
+                }
             }
             Action::ForEach { source: LoopSource::Lines { .. }, .. } => "For each line".into(),
             Action::Zip { source, destination, .. } => format!("Zip {source} → {destination}"),
@@ -767,13 +817,26 @@ pub struct Condition {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Check {
-    ProcessRunning { process: String },
-    PathExists { path: String },
-    TimeBetween { start: NaiveTime, end: NaiveTime },
-    DayOfWeek { days: Vec<u8> },
+    ProcessRunning {
+        process: String,
+    },
+    PathExists {
+        path: String,
+    },
+    TimeBetween {
+        start: NaiveTime,
+        end: NaiveTime,
+    },
+    DayOfWeek {
+        days: Vec<u8>,
+    },
     PreviousStepSucceeded,
     /// Compare two values; either side may use variables like `{{step1.status}}`.
-    Compare { left: String, op: CompareOp, right: String },
+    Compare {
+        left: String,
+        op: CompareOp,
+        right: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

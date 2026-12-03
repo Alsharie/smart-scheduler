@@ -7,8 +7,8 @@
 use std::str::FromStr;
 
 use chrono::{
-    DateTime, Datelike, Duration, Local, LocalResult, Months, NaiveDate, NaiveDateTime, NaiveTime, TimeZone,
-    Utc, Weekday,
+    DateTime, Datelike, Duration, Local, LocalResult, Months, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc,
+    Weekday,
 };
 
 use crate::model::{IntervalUnit, Trigger};
@@ -72,8 +72,7 @@ pub fn next_after_in<Tz: TimeZone>(tz: &Tz, trigger: &Trigger, after: DateTime<U
                     None
                 }
                 _ => {
-                    let anchor = resolve(tz, *start_at)
-                        .or_else(|| resolve(tz, *start_at + Duration::hours(1)))?;
+                    let anchor = resolve(tz, *start_at).or_else(|| resolve(tz, *start_at + Duration::hours(1)))?;
                     if anchor > after {
                         return Some(anchor);
                     }
@@ -238,7 +237,9 @@ pub fn validate(trigger: &Trigger) -> Result<(), String> {
         Trigger::Interval { every, .. } if *every == 0 => Err("Interval must be at least 1".into()),
         Trigger::Weekly { days, .. } if days.is_empty() => Err("Pick at least one day of the week".into()),
         Trigger::Weekly { days, .. } if days.iter().any(|d| *d > 6) => Err("Invalid day of week".into()),
-        Trigger::Monthly { day, .. } if *day == 0 || *day > 31 || *day < -1 => Err("Day of month must be 1-31 or last".into()),
+        Trigger::Monthly { day, .. } if *day == 0 || *day > 31 || *day < -1 => {
+            Err("Day of month must be 1-31 or last".into())
+        }
         Trigger::Yearly { month, day, .. } if !(1..=12).contains(month) || !(1..=31).contains(day) => {
             Err("Invalid month/day".into())
         }
@@ -256,7 +257,9 @@ pub fn validate(trigger: &Trigger) -> Result<(), String> {
         Trigger::Hotkey { accelerator } if !crate::safety::valid_accelerator(accelerator) => {
             Err("Shortcuts need at least one modifier and a key, e.g. Ctrl+Alt+K".into())
         }
-        Trigger::Power { event: crate::model::PowerEvent::BatteryBelow, threshold } if *threshold == 0 || *threshold >= 100 => {
+        Trigger::Power { event: crate::model::PowerEvent::BatteryBelow, threshold }
+            if *threshold == 0 || *threshold >= 100 =>
+        {
             Err("Battery level must be between 1 and 99%".into())
         }
         _ => Ok(()),
@@ -281,8 +284,7 @@ mod tests {
         NaiveTime::parse_from_str(s, "%H:%M").unwrap()
     }
     fn next(trigger: &Trigger, after: &str) -> Option<String> {
-        next_after_in(&tz(), trigger, at(after))
-            .map(|d| d.with_timezone(&tz()).format("%Y-%m-%d %H:%M %a").to_string())
+        next_after_in(&tz(), trigger, at(after)).map(|d| d.with_timezone(&tz()).format("%Y-%m-%d %H:%M %a").to_string())
     }
 
     #[test]

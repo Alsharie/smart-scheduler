@@ -102,7 +102,12 @@ fn ask(choices: &[&str], default_answer: &str, timeout_secs: u32) -> Action {
 }
 
 fn logs_text(e: &Engine, run_id: i64) -> String {
-    e.run_logs(run_id).unwrap().iter().map(|l| format!("{} | {}", l.step_name.clone().unwrap_or_default(), l.message)).collect::<Vec<_>>().join("\n")
+    e.run_logs(run_id)
+        .unwrap()
+        .iter()
+        .map(|l| format!("{} | {}", l.step_name.clone().unwrap_or_default(), l.message))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[test]
@@ -223,26 +228,41 @@ fn for_each_file_with_nested_if_and_loop_variables() {
         timeout_secs: 60,
     };
     #[cfg(not(windows))]
-    let size_cmd = Action::RunCommand { command: "wc -c < \"$SS_ITEM\" | tr -d ' '".into(), shell: Shell::Sh, working_dir: String::new(), timeout_secs: 60 };
+    let size_cmd = Action::RunCommand {
+        command: "wc -c < \"$SS_ITEM\" | tr -d ' '".into(),
+        shell: Shell::Sh,
+        working_dir: String::new(),
+        timeout_secs: 60,
+    };
 
     let t = task(
         "Sort PDFs",
         vec![],
         vec![
             step(Action::ForEach {
-                source: LoopSource::Files { folder: inbox.to_string_lossy().into(), pattern: "*.pdf".into(), recursive: true, include_folders: false },
+                source: LoopSource::Files {
+                    folder: inbox.to_string_lossy().into(),
+                    pattern: "*.pdf".into(),
+                    recursive: true,
+                    include_folders: false,
+                },
                 steps: vec![
                     step(size_cmd),
                     step(Action::If {
                         when: compare("{{prev.output}}", CompareOp::GreaterThan, "5"),
                         then_steps: vec![step(Action::CopyPath {
                             source: "{{item}}".into(),
-                            destination: format!("{}\\{{{{itemIndex}}}}-{{{{itemName}}}}", big.to_string_lossy()).replace('\\', std::path::MAIN_SEPARATOR_STR),
+                            destination: format!("{}\\{{{{itemIndex}}}}-{{{{itemName}}}}", big.to_string_lossy())
+                                .replace('\\', std::path::MAIN_SEPARATOR_STR),
                             overwrite: false,
                         })],
                         else_steps: vec![step(Action::CopyPath {
                             source: "{{item}}".into(),
-                            destination: format!("{}{}{{{{itemStem}}}}.copy", small.to_string_lossy(), std::path::MAIN_SEPARATOR),
+                            destination: format!(
+                                "{}{}{{{{itemStem}}}}.copy",
+                                small.to_string_lossy(),
+                                std::path::MAIN_SEPARATOR
+                            ),
                             overwrite: false,
                         })],
                     }),
@@ -257,7 +277,8 @@ fn for_each_file_with_nested_if_and_loop_variables() {
     let run = wait_for_run(&e, run_id, Duration::from_secs(60));
     assert_eq!(run.status, RunStatus::Success, "{:?}\n{}", run.error, logs_text(&e, run_id));
 
-    let mut bigs: Vec<String> = std::fs::read_dir(&big).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().to_string()).collect();
+    let mut bigs: Vec<String> =
+        std::fs::read_dir(&big).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().to_string()).collect();
     bigs.sort();
     assert_eq!(bigs, vec!["1-a.pdf", "3-c.PDF"]);
     assert!(small.join("b.copy").exists());
@@ -293,7 +314,11 @@ fn for_each_line_limit_and_failure() {
     let t = task(
         "Too many",
         vec![],
-        vec![step(Action::ForEach { source: LoopSource::Lines { text: "1\n2\n3".into() }, steps: vec![], max_items: 2 })],
+        vec![step(Action::ForEach {
+            source: LoopSource::Lines { text: "1\n2\n3".into() },
+            steps: vec![],
+            max_items: 2,
+        })],
     );
     let saved = e.save_task(t, true).unwrap();
     let run = wait_for_run(&e, e.run_now(&saved.id).unwrap().unwrap(), Duration::from_secs(10));
@@ -309,7 +334,11 @@ fn for_each_line_limit_and_failure() {
         vec![],
         vec![step(Action::ForEach {
             source: LoopSource::Lines { text: "ok\nbad\nnever".into() },
-            steps: vec![step(Action::CreateFile { path: made.join("{{item}}.txt").to_string_lossy().into(), content: "x".into(), overwrite: false })],
+            steps: vec![step(Action::CreateFile {
+                path: made.join("{{item}}.txt").to_string_lossy().into(),
+                content: "x".into(),
+                overwrite: false,
+            })],
             max_items: 10,
         })],
     );
@@ -343,7 +372,8 @@ fn nested_step_changes_need_new_approval() {
     // Too deeply nested blocks are rejected.
     let mut deep = vec![step(Action::Wait { seconds: 0 })];
     for _ in 0..6 {
-        deep = vec![step(Action::ForEach { source: LoopSource::Lines { text: "x".into() }, steps: deep, max_items: 10 })];
+        deep =
+            vec![step(Action::ForEach { source: LoopSource::Lines { text: "x".into() }, steps: deep, max_items: 10 })];
     }
     assert!(e.save_task(task("Deep", vec![], deep), true).unwrap_err().to_string().contains("nested"));
 }
@@ -362,8 +392,16 @@ fn zip_and_unzip_steps() {
         "Zip",
         vec![],
         vec![
-            step(Action::Zip { source: project.to_string_lossy().into(), destination: archive.to_string_lossy().into(), overwrite: false }),
-            step(Action::Unzip { archive: "{{step1.output}}".into(), destination: restored.to_string_lossy().into(), overwrite: false }),
+            step(Action::Zip {
+                source: project.to_string_lossy().into(),
+                destination: archive.to_string_lossy().into(),
+                overwrite: false,
+            }),
+            step(Action::Unzip {
+                archive: "{{step1.output}}".into(),
+                destination: restored.to_string_lossy().into(),
+                overwrite: false,
+            }),
         ],
     );
     let saved = e.save_task(t, true).unwrap();
@@ -373,7 +411,10 @@ fn zip_and_unzip_steps() {
     let zips: Vec<_> = std::fs::read_dir(&backups).unwrap().map(|e| e.unwrap().path()).collect();
     assert_eq!(zips.len(), 1);
     assert!(zips[0].file_name().unwrap().to_string_lossy().starts_with("Project-20"));
-    assert_eq!(std::fs::read_to_string(restored.join("Project").join("src").join("main.rs")).unwrap(), "fn main() {}\n".repeat(200));
+    assert_eq!(
+        std::fs::read_to_string(restored.join("Project").join("src").join("main.rs")).unwrap(),
+        "fn main() {}\n".repeat(200)
+    );
 
     // Running again: the archive exists and Replace is off.
     let run = wait_for_run(&e, e.run_now(&saved.id).unwrap().unwrap(), Duration::from_secs(30));
@@ -407,7 +448,8 @@ fn session_and_drive_triggers_fire_with_variables() {
     e.simulate_event(SystemEvent::Drive { event: DriveEvent::Connected, root: "R:\\".into(), label: "CAMERA".into() });
 
     assert!(wait_until(Duration::from_secs(10), || out.join("lock.txt").exists() && out.join("drive.txt").exists()));
-    assert!(wait_until(Duration::from_secs(5), || std::fs::read_to_string(out.join("drive.txt")).is_ok_and(|s| !s.is_empty())));
+    assert!(wait_until(Duration::from_secs(5), || std::fs::read_to_string(out.join("drive.txt"))
+        .is_ok_and(|s| !s.is_empty())));
     assert_eq!(std::fs::read_to_string(out.join("lock.txt")).unwrap(), "screen locked");
     assert_eq!(std::fs::read_to_string(out.join("drive.txt")).unwrap(), "R:\\|CAMERA|drive connected");
 

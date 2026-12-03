@@ -76,7 +76,11 @@ pub fn json_path(doc: &str, path: &str) -> Option<String> {
             serde_json::Value::Object(mut m) => m.remove(part)?,
             serde_json::Value::Array(mut a) => {
                 let i: usize = part.parse().ok()?;
-                if i < a.len() { a.swap_remove(i) } else { return None }
+                if i < a.len() {
+                    a.swap_remove(i)
+                } else {
+                    return None;
+                }
             }
             _ => return None,
         };
@@ -106,7 +110,9 @@ fn dynamic_value(key: &str, ctx: &RunContext) -> Option<String> {
         "file" => return Some(ctx.file.clone().unwrap_or_default()),
         "fileName" => {
             let f = ctx.file.clone().unwrap_or_default();
-            return Some(std::path::Path::new(&f).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+            return Some(
+                std::path::Path::new(&f).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+            );
         }
         "process" => return Some(ctx.process.clone().unwrap_or_default()),
         "drive" => return Some(ctx.drive.clone().unwrap_or_default()),
@@ -132,8 +138,10 @@ fn dynamic_value(key: &str, ctx: &RunContext) -> Option<String> {
 }
 
 fn is_dynamic_key(key: &str) -> bool {
-    matches!(key, "file" | "fileName" | "process" | "drive" | "driveLabel" | "item" | "itemName" | "itemStem" | "itemIndex")
-        || key.starts_with("prev.")
+    matches!(
+        key,
+        "file" | "fileName" | "process" | "drive" | "driveLabel" | "item" | "itemName" | "itemStem" | "itemIndex"
+    ) || key.starts_with("prev.")
         || key.strip_prefix("step").and_then(|r| r.split_once('.')).is_some_and(|(n, _)| n.parse::<usize>().is_ok())
 }
 
@@ -259,8 +267,17 @@ mod tests {
     use super::*;
 
     fn ctx() -> RunContext {
-        let mut c = RunContext { task_name: "Backup".into(), file: Some(r"C:\in\a & calc.pdf".into()), ..Default::default() };
-        c.steps.insert(1, StepVars { output: r#"{"data":{"items":[{"name":"first"}],"count":2}}"#.into(), status: Some(200), exit_code: None, ok: true });
+        let mut c =
+            RunContext { task_name: "Backup".into(), file: Some(r"C:\in\a & calc.pdf".into()), ..Default::default() };
+        c.steps.insert(
+            1,
+            StepVars {
+                output: r#"{"data":{"items":[{"name":"first"}],"count":2}}"#.into(),
+                status: Some(200),
+                exit_code: None,
+                ok: true,
+            },
+        );
         c.prev = c.steps.get(&1).cloned();
         c
     }
@@ -292,7 +309,8 @@ mod tests {
 
     #[test]
     fn shell_commands_never_contain_dynamic_text() {
-        let (cmd, env) = expand_for_shell("Move-Item \"{{file}}\" D:\\{{date}}\\ ; echo {{file}}", &ctx(), Shell::PowerShell);
+        let (cmd, env) =
+            expand_for_shell("Move-Item \"{{file}}\" D:\\{{date}}\\ ; echo {{file}}", &ctx(), Shell::PowerShell);
         assert!(!cmd.contains("calc"), "{cmd}");
         assert!(cmd.contains("$env:SS_VAR_1") && cmd.matches("SS_VAR_1").count() == 2);
         assert_eq!(env, vec![("SS_VAR_1".to_string(), r"C:\in\a & calc.pdf".to_string())]);

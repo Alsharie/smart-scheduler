@@ -200,7 +200,12 @@ pub fn shell_command(shell: Shell, command: &str) -> Result<tokio::process::Comm
     Ok(cmd)
 }
 
-pub fn script_command(interpreter: Interpreter, path: &str, args: &str, ps_bypass: bool) -> Result<tokio::process::Command> {
+pub fn script_command(
+    interpreter: Interpreter,
+    path: &str,
+    args: &str,
+    ps_bypass: bool,
+) -> Result<tokio::process::Command> {
     if !Path::new(path).is_file() {
         bail!("Script not found: {path}");
     }
@@ -263,7 +268,11 @@ fn service_status(name: &str) -> Option<String> {
         .output()
         .ok()?;
     let s = decode(&out.stdout).trim().to_string();
-    if s.is_empty() { None } else { Some(s) }
+    if s.is_empty() {
+        None
+    } else {
+        Some(s)
+    }
 }
 
 /// Start/stop/restart a Windows service. Tries without elevation first; when
@@ -289,7 +298,9 @@ pub async fn control_service(name: &str, op: ServiceOperation) -> Result<String>
         let mut elevated = false;
         if !out.status.success() {
             let err = decode(&out.stderr);
-            let denied = err.contains("Access is denied") || err.contains("PermissionDenied") || err.contains("cannot be opened");
+            let denied = err.contains("Access is denied")
+                || err.contains("PermissionDenied")
+                || err.contains("cannot be opened");
             if !denied {
                 bail!("{}", err.lines().next().unwrap_or("Service operation failed").trim());
             }
@@ -380,7 +391,8 @@ pub fn power_status() -> Option<(bool, Option<u8>)> {
         return None;
     }
     let on_ac = s.ACLineStatus != 0; // 1 = online, 255 = unknown (desktops)
-    let battery = if s.BatteryFlag & 128 != 0 || s.BatteryLifePercent == 255 { None } else { Some(s.BatteryLifePercent) };
+    let battery =
+        if s.BatteryFlag & 128 != 0 || s.BatteryLifePercent == 255 { None } else { Some(s.BatteryLifePercent) };
     Some((on_ac, battery))
 }
 
@@ -484,7 +496,12 @@ mod session {
     unsafe fn run(ready: std::sync::mpsc::Sender<bool>) {
         let class = super::wide("SmartSchedulerSessionEvents");
         let hinst = GetModuleHandleW(std::ptr::null());
-        let wc = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: hinst, lpszClassName: class.as_ptr(), ..std::mem::zeroed() };
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(wndproc),
+            hInstance: hinst,
+            lpszClassName: class.as_ptr(),
+            ..std::mem::zeroed()
+        };
         RegisterClassW(&wc);
         let hwnd = CreateWindowExW(
             0,

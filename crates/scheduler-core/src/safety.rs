@@ -66,7 +66,11 @@ pub fn normalize(path: &Path) -> PathBuf {
 fn lower(p: &Path) -> String {
     let s = p.to_string_lossy().replace('\\', "/");
     let s = s.trim_end_matches('/').to_string();
-    if cfg!(windows) { s.to_lowercase() } else { s }
+    if cfg!(windows) {
+        s.to_lowercase()
+    } else {
+        s
+    }
 }
 
 /// Directories that automations must never delete, move or overwrite — either the
@@ -86,7 +90,22 @@ fn protected_trees() -> Vec<PathBuf> {
     }
     #[cfg(not(windows))]
     {
-        for p in ["/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/proc", "/sbin", "/sys", "/usr", "/var", "/System", "/Library", "/Applications"] {
+        for p in [
+            "/bin",
+            "/boot",
+            "/dev",
+            "/etc",
+            "/lib",
+            "/lib64",
+            "/proc",
+            "/sbin",
+            "/sys",
+            "/usr",
+            "/var",
+            "/System",
+            "/Library",
+            "/Applications",
+        ] {
             v.push(PathBuf::from(p));
         }
     }
@@ -97,7 +116,20 @@ fn protected_trees() -> Vec<PathBuf> {
 fn protected_exact() -> Vec<PathBuf> {
     let mut v = Vec::new();
     if let Some(home) = home_dir() {
-        for sub in ["", "Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos", "AppData", "AppData/Roaming", "AppData/Local", ".ssh", ".config"] {
+        for sub in [
+            "",
+            "Desktop",
+            "Documents",
+            "Downloads",
+            "Pictures",
+            "Music",
+            "Videos",
+            "AppData",
+            "AppData/Roaming",
+            "AppData/Local",
+            ".ssh",
+            ".config",
+        ] {
             v.push(if sub.is_empty() { home.clone() } else { home.join(sub) });
         }
         if let Some(parent) = home.parent() {
@@ -202,20 +234,30 @@ fn validate_steps(steps: &[Step], prefix: &str, offset: usize, depth: usize) -> 
 
 fn validate_condition(cond: &crate::model::Condition) -> Result<(), String> {
     match &cond.check {
-        crate::model::Check::ProcessRunning { process } if !valid_process_name(process) => Err("invalid process name in condition".into()),
+        crate::model::Check::ProcessRunning { process } if !valid_process_name(process) => {
+            Err("invalid process name in condition".into())
+        }
         _ => Ok(()),
     }
 }
 
 fn require(value: &str, what: &str) -> Result<(), String> {
-    if value.trim().is_empty() { Err(format!("{what} is required")) } else { Ok(()) }
+    if value.trim().is_empty() {
+        Err(format!("{what} is required"))
+    } else {
+        Ok(())
+    }
 }
 
 pub fn validate_action(action: &Action) -> Result<(), String> {
     match action {
         Action::OpenApp { path, .. } => require(path, "Application"),
         Action::CloseApp { process, .. } => {
-            if valid_process_name(process) { Ok(()) } else { Err("Enter a valid process name, e.g. notepad.exe".into()) }
+            if valid_process_name(process) {
+                Ok(())
+            } else {
+                Err("Enter a valid process name, e.g. notepad.exe".into())
+            }
         }
         Action::OpenUrl { url } => {
             let parsed = url::Url::parse(url).map_err(|_| "Enter a full URL, e.g. https://example.com".to_string())?;
@@ -246,7 +288,11 @@ pub fn validate_action(action: &Action) -> Result<(), String> {
         Action::PlaySound { .. } | Action::Wait { .. } => Ok(()),
         Action::RunTask { task_id } => require(task_id, "Task"),
         Action::Service { name, .. } => {
-            if valid_service_name(name) { Ok(()) } else { Err("Invalid service name".into()) }
+            if valid_service_name(name) {
+                Ok(())
+            } else {
+                Err("Invalid service name".into())
+            }
         }
         Action::System { op } => validate_system(op),
         Action::Ask { title, choices, input, default_answer, timeout_secs, .. } => {
@@ -295,7 +341,8 @@ pub fn validate_action(action: &Action) -> Result<(), String> {
             require(url, "Address")?;
             // Addresses built from variables are checked when the step runs.
             if !url.trim_start().starts_with("{{") {
-                let parsed = url::Url::parse(url.trim()).map_err(|_| "Enter a full address, e.g. https://api.example.com/items".to_string())?;
+                let parsed = url::Url::parse(url.trim())
+                    .map_err(|_| "Enter a full address, e.g. https://api.example.com/items".to_string())?;
                 if !matches!(parsed.scheme(), "http" | "https") {
                     return Err("Only http and https addresses can be requested".into());
                 }
@@ -315,7 +362,20 @@ pub fn validate_action(action: &Action) -> Result<(), String> {
 /// shell reports shortcuts the OS rejects.
 pub fn valid_accelerator(acc: &str) -> bool {
     let parts: Vec<&str> = acc.split('+').map(str::trim).collect();
-    let modifiers = ["ctrl", "control", "alt", "shift", "super", "cmd", "command", "commandorcontrol", "cmdorctrl", "option", "win", "meta"];
+    let modifiers = [
+        "ctrl",
+        "control",
+        "alt",
+        "shift",
+        "super",
+        "cmd",
+        "command",
+        "commandorcontrol",
+        "cmdorctrl",
+        "option",
+        "win",
+        "meta",
+    ];
     parts.len() >= 2
         && parts.iter().all(|p| !p.is_empty())
         && parts[..parts.len() - 1].iter().all(|p| modifiers.contains(&p.to_lowercase().as_str()))
@@ -325,7 +385,9 @@ pub fn valid_accelerator(acc: &str) -> bool {
 fn validate_system(op: &crate::model::SystemOp) -> Result<(), String> {
     use crate::model::SystemOp::*;
     match op {
-        Shutdown { delay_secs, .. } | Restart { delay_secs, .. } if *delay_secs > 86_400 => Err("Delay can be at most 24 hours".into()),
+        Shutdown { delay_secs, .. } | Restart { delay_secs, .. } if *delay_secs > 86_400 => {
+            Err("Delay can be at most 24 hours".into())
+        }
         KeepAwake { minutes } if *minutes == 0 || *minutes > 24 * 60 => Err("Keep awake for 1 to 1440 minutes".into()),
         SetVolume { percent } if *percent > 100 => Err("Volume must be 0-100%".into()),
         Speak { text } | CopyText { text } => require(text, "Text"),
@@ -333,7 +395,11 @@ fn validate_system(op: &crate::model::SystemOp) -> Result<(), String> {
         Screenshot { folder } => require(folder, "Folder"),
         OpenFolder { path } => require(path, "Folder"),
         WifiConnect { profile } => {
-            if valid_wifi_profile(profile) { Ok(()) } else { Err("Enter the Wi-Fi profile name (no quotes)".into()) }
+            if valid_wifi_profile(profile) {
+                Ok(())
+            } else {
+                Err("Enter the Wi-Fi profile name (no quotes)".into())
+            }
         }
         _ => Ok(()),
     }

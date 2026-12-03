@@ -49,7 +49,11 @@ pub fn close_app(process: &str, force: bool) -> Result<String> {
             }
         }
     }
-    if n == 0 { Ok(format!("{name} is not running")) } else { Ok(format!("Closed {n} process(es) named {name}")) }
+    if n == 0 {
+        Ok(format!("{name} is not running"))
+    } else {
+        Ok(format!("Closed {n} process(es) named {name}"))
+    }
 }
 
 pub fn decode(bytes: &[u8]) -> String {
@@ -68,7 +72,12 @@ pub fn shell_command(shell: Shell, command: &str) -> Result<tokio::process::Comm
     Ok(c)
 }
 
-pub fn script_command(interpreter: Interpreter, path: &str, args: &str, _ps_bypass: bool) -> Result<tokio::process::Command> {
+pub fn script_command(
+    interpreter: Interpreter,
+    path: &str,
+    args: &str,
+    _ps_bypass: bool,
+) -> Result<tokio::process::Command> {
     if !Path::new(path).is_file() {
         bail!("Script not found: {path}");
     }

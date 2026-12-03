@@ -12,7 +12,9 @@ const SERVICE: &str = "SmartScheduler";
 const NAMES_KEY: &str = "secret_names";
 
 pub fn valid_name(name: &str) -> bool {
-    !name.is_empty() && name.len() <= 64 && name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+    !name.is_empty()
+        && name.len() <= 64
+        && name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
 }
 
 fn entry(name: &str) -> Result<keyring::Entry> {

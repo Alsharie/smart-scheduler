@@ -20,7 +20,11 @@ pub mod processes {
     /// Normalize a process name for comparison ("Chrome" → "chrome.exe" on Windows).
     pub fn normalize(name: &str) -> String {
         let n = name.trim().to_lowercase();
-        if cfg!(windows) && !n.contains('.') { format!("{n}.exe") } else { n }
+        if cfg!(windows) && !n.contains('.') {
+            format!("{n}.exe")
+        } else {
+            n
+        }
     }
 
     pub fn new_system() -> Option<System> {
@@ -70,10 +74,7 @@ pub fn shell_label(shell: Shell) -> &'static str {
 
 /// Pick an interpreter from a script's extension.
 pub fn detect_interpreter(path: &str) -> Interpreter {
-    let ext = std::path::Path::new(path)
-        .extension()
-        .map(|e| e.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
+    let ext = std::path::Path::new(path).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     match ext.as_str() {
         "ps1" => Interpreter::PowerShell,
         "bat" | "cmd" => Interpreter::Cmd,
@@ -81,7 +82,11 @@ pub fn detect_interpreter(path: &str) -> Interpreter {
         "js" | "mjs" | "cjs" => Interpreter::Node,
         "sh" | "bash" => Interpreter::Bash,
         _ => {
-            if cfg!(windows) { Interpreter::Cmd } else { Interpreter::Bash }
+            if cfg!(windows) {
+                Interpreter::Cmd
+            } else {
+                Interpreter::Bash
+            }
         }
     }
 }

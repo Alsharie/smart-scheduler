@@ -90,14 +90,23 @@ fn runs_file_and_command_actions_end_to_end() {
         timeout_secs: 60,
     });
     #[cfg(not(windows))]
-    let cmd = step(Action::RunCommand { command: "echo hello".into(), shell: Shell::Sh, working_dir: String::new(), timeout_secs: 60 });
+    let cmd = step(Action::RunCommand {
+        command: "echo hello".into(),
+        shell: Shell::Sh,
+        working_dir: String::new(),
+        timeout_secs: 60,
+    });
 
     let t = task(
         "E2E",
         vec![],
         vec![
             step(Action::CreateFolder { path: work.to_string_lossy().into() }),
-            step(Action::CreateFile { path: file.to_string_lossy().into(), content: "made by {{task}}".into(), overwrite: false }),
+            step(Action::CreateFile {
+                path: file.to_string_lossy().into(),
+                content: "made by {{task}}".into(),
+                overwrite: false,
+            }),
             step(Action::CopyPath {
                 source: work.join("*.txt").to_string_lossy().into(),
                 destination: copy_dir.to_string_lossy().into(),
@@ -105,7 +114,12 @@ fn runs_file_and_command_actions_end_to_end() {
             }),
             cmd,
             step(Action::Notify { title: "Done {{task}}".into(), message: String::new() }),
-            step(Action::DeletePath { path: work.join("E2E.txt").to_string_lossy().into(), recursive: false, permanent: true, older_than_days: 0 }),
+            step(Action::DeletePath {
+                path: work.join("E2E.txt").to_string_lossy().into(),
+                recursive: false,
+                permanent: true,
+                older_than_days: 0,
+            }),
         ],
     );
     let saved = e.save_task(t, true).unwrap();
@@ -183,7 +197,12 @@ fn cancelling_kills_long_running_command() {
     let t = task(
         "Sleepy",
         vec![],
-        vec![step(Action::RunCommand { command: "Start-Sleep -Seconds 60".into(), shell: Shell::PowerShell, working_dir: String::new(), timeout_secs: 0 })],
+        vec![step(Action::RunCommand {
+            command: "Start-Sleep -Seconds 60".into(),
+            shell: Shell::PowerShell,
+            working_dir: String::new(),
+            timeout_secs: 0,
+        })],
     );
     let saved = e.save_task(t, true).unwrap();
     let run_id = e.run_now(&saved.id).unwrap().unwrap();
@@ -201,8 +220,13 @@ fn failures_retries_conditions_and_protection() {
     let (e, _) = engine(tmp.path());
     let missing = tmp.path().join("does-not-exist.txt");
 
-    let mut skip = step(Action::CreateFile { path: tmp.path().join("skipped.txt").to_string_lossy().into(), content: String::new(), overwrite: false });
-    skip.condition = Some(Condition { check: Check::PathExists { path: missing.to_string_lossy().into() }, negate: false });
+    let mut skip = step(Action::CreateFile {
+        path: tmp.path().join("skipped.txt").to_string_lossy().into(),
+        content: String::new(),
+        overwrite: false,
+    });
+    skip.condition =
+        Some(Condition { check: Check::PathExists { path: missing.to_string_lossy().into() }, negate: false });
 
     let mut soft = step(Action::RenamePath { path: missing.to_string_lossy().into(), new_name: "x.txt".into() });
     soft.continue_on_error = true;
@@ -213,7 +237,12 @@ fn failures_retries_conditions_and_protection() {
         vec![
             skip,
             soft,
-            step(Action::DeletePath { path: std::env::var("SystemRoot").unwrap_or("/etc".into()), recursive: true, permanent: true, older_than_days: 0 }),
+            step(Action::DeletePath {
+                path: std::env::var("SystemRoot").unwrap_or("/etc".into()),
+                recursive: true,
+                permanent: true,
+                older_than_days: 0,
+            }),
         ],
     );
     t.options.retry_count = 1;
@@ -239,11 +268,20 @@ fn nested_workflows_and_loop_detection() {
     let out = tmp.path().join("nested.txt");
     let child = e
         .save_task(
-            task("Child", vec![], vec![step(Action::CreateFile { path: out.to_string_lossy().into(), content: "{{task}}".into(), overwrite: true })]),
+            task(
+                "Child",
+                vec![],
+                vec![step(Action::CreateFile {
+                    path: out.to_string_lossy().into(),
+                    content: "{{task}}".into(),
+                    overwrite: true,
+                })],
+            ),
             true,
         )
         .unwrap();
-    let parent = e.save_task(task("Parent", vec![], vec![step(Action::RunTask { task_id: child.id.clone() })]), true).unwrap();
+    let parent =
+        e.save_task(task("Parent", vec![], vec![step(Action::RunTask { task_id: child.id.clone() })]), true).unwrap();
     let run = wait_for_run(&e, e.run_now(&parent.id).unwrap().unwrap(), Duration::from_secs(10));
     assert_eq!(run.status, RunStatus::Success);
     assert!(out.exists());
@@ -268,7 +306,11 @@ fn scheduler_fires_due_task_and_advances_next_run() {
     let t = task(
         "Soon",
         vec![Trigger::Once { at }],
-        vec![step(Action::CreateFile { path: marker.to_string_lossy().into(), content: "tick".into(), overwrite: true })],
+        vec![step(Action::CreateFile {
+            path: marker.to_string_lossy().into(),
+            content: "tick".into(),
+            overwrite: true,
+        })],
     );
     let saved = e.save_task(t, true).unwrap();
     assert!(saved.next_run_at.is_some());
@@ -293,8 +335,17 @@ fn folder_trigger_fires_with_file_variable() {
     std::fs::create_dir_all(&outbox).unwrap();
     let t = task(
         "Sort PDFs",
-        vec![Trigger::FileChanged { path: inbox.to_string_lossy().into(), recursive: false, pattern: "*.pdf".into(), event: FileEventKind::Created }],
-        vec![step(Action::MovePath { source: "{{file}}".into(), destination: format!("{}{}", outbox.to_string_lossy(), std::path::MAIN_SEPARATOR), overwrite: false })],
+        vec![Trigger::FileChanged {
+            path: inbox.to_string_lossy().into(),
+            recursive: false,
+            pattern: "*.pdf".into(),
+            event: FileEventKind::Created,
+        }],
+        vec![step(Action::MovePath {
+            source: "{{file}}".into(),
+            destination: format!("{}{}", outbox.to_string_lossy(), std::path::MAIN_SEPARATOR),
+            overwrite: false,
+        })],
     );
     let saved = e.save_task(t, true).unwrap();
     // The watch is attached on the file monitor's next pass. A fixed sleep raced with
@@ -308,7 +359,10 @@ fn folder_trigger_fires_with_file_variable() {
     );
     std::fs::write(inbox.join("ignored.txt"), "x").unwrap();
     std::fs::write(inbox.join("report.pdf"), "pdf").unwrap();
-    assert!(wait_until(Duration::from_secs(15), || outbox.join("report.pdf").exists()), "file trigger did not move the file");
+    assert!(
+        wait_until(Duration::from_secs(15), || outbox.join("report.pdf").exists()),
+        "file trigger did not move the file"
+    );
     assert!(inbox.join("ignored.txt").exists());
     e.shutdown();
 }
@@ -344,13 +398,21 @@ fn secrets_reach_commands_and_are_redacted() {
 
 #[test]
 fn system_action_json_shape_and_validation() {
-    let a: Action = serde_json::from_str(r#"{"type":"system","op":{"kind":"shutdown","delaySecs":120,"force":false}}"#).unwrap();
+    let a: Action =
+        serde_json::from_str(r#"{"type":"system","op":{"kind":"shutdown","delaySecs":120,"force":false}}"#).unwrap();
     assert_eq!(a, Action::System { op: SystemOp::Shutdown { delay_secs: 120, force: false } });
     let lock: Action = serde_json::from_str(r#"{"type":"system","op":{"kind":"lockScreen"}}"#).unwrap();
     assert_eq!(lock.permission(), PermissionKind::System);
-    assert!(scheduler_core::safety::validate_action(&Action::System { op: SystemOp::SetVolume { percent: 101 } }).is_err());
-    assert!(scheduler_core::safety::validate_action(&Action::System { op: SystemOp::WifiConnect { profile: "Home\" & calc".into() } }).is_err());
-    assert!(scheduler_core::safety::validate_action(&Action::System { op: SystemOp::KeepAwake { minutes: 0 } }).is_err());
+    assert!(
+        scheduler_core::safety::validate_action(&Action::System { op: SystemOp::SetVolume { percent: 101 } }).is_err()
+    );
+    assert!(scheduler_core::safety::validate_action(&Action::System {
+        op: SystemOp::WifiConnect { profile: "Home\" & calc".into() }
+    })
+    .is_err());
+    assert!(
+        scheduler_core::safety::validate_action(&Action::System { op: SystemOp::KeepAwake { minutes: 0 } }).is_err()
+    );
 }
 
 #[cfg(windows)]
@@ -378,7 +440,11 @@ fn harmless_system_actions_run_as_quick_actions() {
     let mut s = e.settings();
     s.permissions.system = false;
     e.save_settings(s).unwrap();
-    let run = wait_for_run(&e, e.run_quick(Action::System { op: SystemOp::CancelShutdown }).unwrap().unwrap(), Duration::from_secs(10));
+    let run = wait_for_run(
+        &e,
+        e.run_quick(Action::System { op: SystemOp::CancelShutdown }).unwrap().unwrap(),
+        Duration::from_secs(10),
+    );
     assert_eq!(run.status, RunStatus::Failed);
     assert!(run.error.unwrap().contains("Power, sound, display and network"));
     e.shutdown();
@@ -394,7 +460,11 @@ fn volume_roundtrip_through_core_audio() {
     };
     let tmp = tempfile::tempdir().unwrap();
     let (e, _) = engine(tmp.path());
-    let run = wait_for_run(&e, e.run_quick(Action::System { op: SystemOp::SetVolume { percent: before } }).unwrap().unwrap(), Duration::from_secs(20));
+    let run = wait_for_run(
+        &e,
+        e.run_quick(Action::System { op: SystemOp::SetVolume { percent: before } }).unwrap().unwrap(),
+        Duration::from_secs(20),
+    );
     assert_eq!(run.status, RunStatus::Success, "{:?}", e.run_logs(run.id).unwrap());
     assert_eq!(scheduler_core::system_actions::volume_percent().unwrap(), before);
     e.shutdown();
@@ -441,15 +511,27 @@ fn web_request_variables_flow_into_later_steps() {
     let url = test_server(200, r#"{"status":"ok","count":3,"items":[{"name":"alpha"}]}"#);
     let marker = tmp.path().join("ok.txt");
 
-    let mut write_if_ok = step(Action::CreateFile { path: marker.to_string_lossy().into(), content: "{{step1.json.items.0.name}}".into(), overwrite: true });
-    write_if_ok.condition = Some(Condition { check: Check::Compare { left: "{{step1.status}}".into(), op: CompareOp::Equals, right: "200".into() }, negate: false });
+    let mut write_if_ok = step(Action::CreateFile {
+        path: marker.to_string_lossy().into(),
+        content: "{{step1.json.items.0.name}}".into(),
+        overwrite: true,
+    });
+    write_if_ok.condition = Some(Condition {
+        check: Check::Compare { left: "{{step1.status}}".into(), op: CompareOp::Equals, right: "200".into() },
+        negate: false,
+    });
 
     let t = task(
         "API",
         vec![],
         vec![
             step(http(&url)),
-            step(Action::RunCommand { command: "Write-Output \"count={{step1.json.count}}\"".into(), shell: Shell::PowerShell, working_dir: String::new(), timeout_secs: 30 }),
+            step(Action::RunCommand {
+                command: "Write-Output \"count={{step1.json.count}}\"".into(),
+                shell: Shell::PowerShell,
+                working_dir: String::new(),
+                timeout_secs: 30,
+            }),
             write_if_ok,
         ],
     );
@@ -472,8 +554,15 @@ fn error_status_fails_step_but_stays_usable() {
     let marker = tmp.path().join("alert.txt");
     let mut call = step(http(&url));
     call.continue_on_error = true;
-    let mut alert = step(Action::CreateFile { path: marker.to_string_lossy().into(), content: "status {{prev.status}}: {{prev.json.error}}".into(), overwrite: true });
-    alert.condition = Some(Condition { check: Check::Compare { left: "{{step1.status}}".into(), op: CompareOp::GreaterThan, right: "399".into() }, negate: false });
+    let mut alert = step(Action::CreateFile {
+        path: marker.to_string_lossy().into(),
+        content: "status {{prev.status}}: {{prev.json.error}}".into(),
+        overwrite: true,
+    });
+    alert.condition = Some(Condition {
+        check: Check::Compare { left: "{{step1.status}}".into(), op: CompareOp::GreaterThan, right: "399".into() },
+        negate: false,
+    });
     let saved = e.save_task(task("Health", vec![], vec![call, alert]), true).unwrap();
     let run = wait_for_run(&e, e.run_now(&saved.id).unwrap().unwrap(), Duration::from_secs(60));
     assert_eq!(run.status, RunStatus::Partial, "{:#?}", e.run_logs(run.id).unwrap());
@@ -490,9 +579,24 @@ fn step_output_cannot_inject_shell_commands() {
         "Injection",
         vec![],
         vec![
-            step(Action::RunCommand { command: "Write-Output 'hello & echo PWNED'".into(), shell: Shell::PowerShell, working_dir: String::new(), timeout_secs: 30 }),
-            step(Action::RunCommand { command: "echo {{prev.output}}".into(), shell: Shell::Cmd, working_dir: String::new(), timeout_secs: 30 }),
-            step(Action::RunCommand { command: "Write-Output \"{{step1.output}}\"; $x = 1".into(), shell: Shell::PowerShell, working_dir: String::new(), timeout_secs: 30 }),
+            step(Action::RunCommand {
+                command: "Write-Output 'hello & echo PWNED'".into(),
+                shell: Shell::PowerShell,
+                working_dir: String::new(),
+                timeout_secs: 30,
+            }),
+            step(Action::RunCommand {
+                command: "echo {{prev.output}}".into(),
+                shell: Shell::Cmd,
+                working_dir: String::new(),
+                timeout_secs: 30,
+            }),
+            step(Action::RunCommand {
+                command: "Write-Output \"{{step1.output}}\"; $x = 1".into(),
+                shell: Shell::PowerShell,
+                working_dir: String::new(),
+                timeout_secs: 30,
+            }),
         ],
     );
     let saved = e.save_task(t, true).unwrap();
@@ -514,14 +618,21 @@ fn hotkey_bindings_and_firing() {
     let (e, _) = engine(tmp.path());
     let marker = tmp.path().join("hotkey.txt");
     assert!(e
-        .save_task(task("Bad key", vec![Trigger::Hotkey { accelerator: "K".into() }], vec![step(Action::Wait { seconds: 0 })]), true)
+        .save_task(
+            task("Bad key", vec![Trigger::Hotkey { accelerator: "K".into() }], vec![step(Action::Wait { seconds: 0 })]),
+            true
+        )
         .is_err());
     let saved = e
         .save_task(
             task(
                 "Hotkey",
                 vec![Trigger::Hotkey { accelerator: "Ctrl+Alt+K".into() }],
-                vec![step(Action::CreateFile { path: marker.to_string_lossy().into(), content: "{{trigger}}".into(), overwrite: true })],
+                vec![step(Action::CreateFile {
+                    path: marker.to_string_lossy().into(),
+                    content: "{{trigger}}".into(),
+                    overwrite: true,
+                })],
             ),
             true,
         )
