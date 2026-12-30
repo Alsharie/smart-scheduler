@@ -6,7 +6,7 @@ import { api, errorText } from "../lib/api";
 import { CONTROL_KINDS } from "../lib/catalog";
 import type { Action, ControlTarget, PickedTarget, WindowTarget } from "../lib/types";
 import { PathInput } from "./PathInput";
-import { Button, Field, Input, NumberInput, Select, TextArea } from "./ui";
+import { Button, Checkbox, Field, Input, NumberInput, Select, TextArea } from "./ui";
 
 type DesktopAction = Extract<Action, { type: "showApp" | "useControl" | "mouse" | "keyboard" }>;
 
@@ -67,7 +67,7 @@ export function WindowFields({ window: w, onChange, optional }: { window: Window
   const { data: processes = [] } = useQuery({ queryKey: ["processes"], queryFn: api.listProcesses, staleTime: 15_000 });
   return (
     <div className="grid grid-cols-2 gap-3">
-      <Field label="App" hint={optional ?? "Its program name, e.g. timedoctor2.exe"}>
+      <Field label="App" hint={optional ?? "Its program name, e.g. notepad.exe"}>
         <Input mono list={listId} value={w.process} onChange={(e) => onChange({ ...w, process: e.target.value })} placeholder={optional ? "Any" : "notepad.exe"} />
         <datalist id={listId}>
           {processes.map((p) => (
@@ -82,9 +82,26 @@ export function WindowFields({ window: w, onChange, optional }: { window: Window
   );
 }
 
-export function ControlFields({ control: c, onChange }: { control: ControlTarget; onChange: (c: ControlTarget) => void }) {
+/** `pictures`: the picture can be used to find it (pressing and checking, not reading or filling in). */
+export function ControlFields({ control: c, onChange, pictures }: { control: ControlTarget; onChange: (c: ControlTarget) => void; pictures?: boolean }) {
   return (
     <div className="grid grid-cols-2 gap-3">
+      {pictures && c.picture && (
+        <div className="col-span-2 space-y-2 rounded-lg border border-line bg-surface p-3">
+          <div className="flex items-center gap-3">
+            <img src={`data:image/png;base64,${c.picture}`} alt="The button as it looked when you picked it" className="max-h-16 max-w-40 rounded border border-line" />
+            <p className="min-w-0 flex-1 text-[12.5px] text-ink-2">
+              {c.pictureOnly || !(c.id || c.name) ? "Found by this picture." : "Also recognised by this picture."}
+            </p>
+            <Button onClick={() => onChange({ id: c.id, name: c.name, kind: c.kind })}>Remove</Button>
+          </div>
+          {(c.id || c.name) && (
+            <Checkbox checked={!!c.pictureOnly} onChange={(pictureOnly) => onChange({ ...c, pictureOnly })}>
+              Only when it looks like this (for buttons that change, like Start/Stop)
+            </Checkbox>
+          )}
+        </div>
+      )}
       <Field label="Text on it" hint="Leave empty if the text changes.">
         <Input value={c.name} onChange={(e) => onChange({ ...c, name: e.target.value })} placeholder="Stop" />
       </Field>
@@ -107,17 +124,18 @@ export function ControlFields({ control: c, onChange }: { control: ControlTarget
 
 /** Warns when what was picked can't be found again reliably. Returns whether it's usable. */
 export function checkPick(t: PickedTarget): boolean {
-  if (!t.control.id && !t.control.name) {
-    toast.error("That app doesn't say what is at that spot. Use a “Move or click the mouse” step instead.");
+  if (!t.control.id && !t.control.name && !t.control.picture) {
+    toast.error("There's nothing to recognise at that spot. Point right at the button's text or icon.");
     return false;
   }
-  if (t.matches !== 1) {
-    toast.warning(
-      t.matches === 0
-        ? "Picked, but it couldn't be found again. Try it before relying on it."
-        : `${t.matches} items in that app look the same, so the step can't tell them apart. Add its text, or use a mouse step.`,
-    );
-  }
+  // Either way of finding it is enough.
+  if (t.matches === 1 || t.pictureMatches === 1) return true;
+  const n = Math.max(t.matches, t.pictureMatches);
+  toast.warning(
+    n === 0
+      ? "Picked, but it couldn't be found again. Try it before relying on it."
+      : `${n} items in that app look the same, so the step can't tell them apart. Add its text, or use a mouse step.`,
+  );
   return true;
 }
 
@@ -125,13 +143,16 @@ export function DesktopFields({ action, onChange }: { action: DesktopAction; onC
   const set = (patch: object) => onChange({ ...action, ...patch } as Action);
   return (
     <div className="space-y-3">
+      {action.type === "useControl" && (
+        <div className="space-y-2">
+          <p className="text-[13px] text-ink-2">Open the app, then point at the button. The step finds it again even if the app has moved, is minimized or is in the tray.</p>
+          <PickButton onPick={(t) => checkPick(t) && set({ window: t.window, control: t.control, launch: t.launch || action.launch })}>Pick on screen</PickButton>
+        </div>
+      )}
       <Fields action={action} set={set} />
       <div className="flex flex-wrap gap-2">
-        {action.type === "showApp" && <PickButton onPick={(t) => set({ window: t.window })}>Pick a window</PickButton>}
+        {action.type === "showApp" && <PickButton onPick={(t) => set({ window: t.window, launch: action.launch || t.launch })}>Pick a window</PickButton>}
         {action.type === "keyboard" && <PickButton onPick={(t) => set({ window: t.window })}>Pick a window</PickButton>}
-        {action.type === "useControl" && (
-          <PickButton onPick={(t) => checkPick(t) && set({ window: t.window, control: t.control })}>Pick on screen</PickButton>
-        )}
         {action.type === "mouse" && (
           <PickButton onPick={(t) => set(action.window.process ? { window: t.window, x: t.windowX, y: t.windowY } : { x: t.screenX, y: t.screenY })}>
             Pick a point
@@ -143,6 +164,14 @@ export function DesktopFields({ action, onChange }: { action: DesktopAction; onC
   );
 }
 
+function LaunchField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <Field label="Start it from" hint="Optional. Used when the app isn't running, or can't be opened from the tray.">
+      <PathInput value={value} onChange={onChange} filters={[{ name: "Programs", extensions: ["exe", "lnk"] }, { name: "All files", extensions: ["*"] }]} />
+    </Field>
+  );
+}
+
 function Fields({ action, set }: { action: DesktopAction; set: (patch: object) => void }) {
   switch (action.type) {
     case "showApp":
@@ -150,9 +179,7 @@ function Fields({ action, set }: { action: DesktopAction; set: (patch: object) =
         <>
           <p className="text-[13px] text-ink-2">Brings the app to the front, whether it's minimized, behind other windows or closed to the tray.</p>
           <WindowFields window={action.window} onChange={(window) => set({ window })} />
-          <Field label="Start it from" hint="Optional. Used when the app isn't running, or can't be opened from the tray.">
-            <PathInput value={action.launch} onChange={(launch) => set({ launch })} filters={[{ name: "Programs", extensions: ["exe", "lnk"] }, { name: "All files", extensions: ["*"] }]} />
-          </Field>
+          <LaunchField value={action.launch} onChange={(launch) => set({ launch })} />
         </>
       );
     case "useControl":
@@ -166,7 +193,8 @@ function Fields({ action, set }: { action: DesktopAction; set: (patch: object) =
             </Select>
           </Field>
           <WindowFields window={action.window} onChange={(window) => set({ window })} />
-          <ControlFields control={action.control} onChange={(control) => set({ control })} />
+          <LaunchField value={action.launch} onChange={(launch) => set({ launch })} />
+          <ControlFields control={action.control} onChange={(control) => set({ control })} pictures={action.op === "click"} />
           {action.op === "setText" && (
             <Field label="Text to enter" hint="Saved as plain text in the task, so don't put passwords here.">
               <Input value={action.text} onChange={(e) => set({ text: e.target.value })} />
@@ -202,7 +230,7 @@ function Fields({ action, set }: { action: DesktopAction; set: (patch: object) =
             {action.window.process
               ? "Measured from the window's corner, so it still works when the window moves. "
               : "Clicks whatever is at that spot when the step runs. "}
-            “Use a button or field” is more reliable when the app supports it.
+            “Use a button or field” is more reliable: it looks for the button itself.
           </p>
         </>
       );

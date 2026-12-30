@@ -227,9 +227,16 @@ similar environment variables.
 - **Show an app** brings its window to the front if it's minimized or behind others. If it was
   closed to the tray, its tray icon is clicked (Windows 11). If that doesn't work or the app
   isn't running, it's started from the path you give.
-- **Use a button or field** presses, reads or fills in one control. It finds the control through
-  Windows accessibility (UI Automation), so it works wherever the window is and doesn't move the
-  mouse. If several controls match, the step fails instead of guessing.
+- **Use a button or field** presses, reads or fills in one control. It opens the app first if
+  it's minimized, in the tray or not running. Then it looks for the control in two ways:
+  1. By what the app tells Windows about it (UI Automation: id, text, kind). This doesn't move
+     the mouse and works even when the window is covered.
+  2. By how it looks. Picking a button also saves a small picture of it, which is searched for in
+     the app's window. This works in apps that don't describe their buttons (pressing only). A
+     changed theme or design needs a new pick.
+
+  *Only when it looks like this* uses the picture alone, for buttons that change between, say,
+  Start and Stop. If several controls or places match, the step fails instead of guessing.
 - **Move or click the mouse** works at a point on the screen, or in a window (which it brings
   to the front first). It won't click if another app is covering the spot in that window.
 - **Type or press keys** sends text or shortcuts such as `Ctrl+A, Delete`. With an app chosen, it
@@ -237,10 +244,8 @@ similar environment variables.
 
 **Pick on screen** fills these in: point at something and press **Ctrl** (nothing is clicked).
 **Try it now** runs just that step. The condition *A button or text is on screen* checks a
-control without touching it.
-
-Example: the *Stop Time Doctor after work* template reads the timer twice and presses its
-start/stop button only if the timer is running.
+control, by id, text or picture, without touching it. The *Press a button in any app* template
+is a starting point.
 
 ## Prebuilt actions
 

@@ -18,7 +18,7 @@ export function PickerWindow() {
   }, []);
 
   const kind = target ? (CONTROL_KINDS[target.control.kind] ?? "Item") : "";
-  const what = target ? (target.label ? `${kind} “${target.label}”` : target.control.id ? `${kind} without text` : "A spot this app doesn't describe") : "Point at something";
+  const what = target ? (target.label ? `${kind} “${target.label}”` : target.control.id ? `${kind} without text` : "Recognised by its picture") : "Point at something";
   return (
     <div className="flex h-full items-center gap-4 bg-panel px-5 text-ink">
       <Crosshair className="size-6 shrink-0 text-signal-text" strokeWidth={1.8} />

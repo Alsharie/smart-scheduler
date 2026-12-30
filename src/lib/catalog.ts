@@ -255,11 +255,11 @@ export const ACTIONS: Record<ActionType, ActionMeta> = {
   },
   useControl: {
     label: "Use a button or field",
-    hint: "Press, read or fill in something in an app",
+    hint: "Finds it wherever the app is, and presses it",
     icon: MousePointerClick,
     group: "Control other apps",
     risk: "disruptive",
-    make: () => ({ type: "useControl", window: { process: "", title: "" }, control: { id: "", name: "", kind: "" }, op: "click", text: "", timeoutSecs: 10 }),
+    make: () => ({ type: "useControl", window: { process: "", title: "" }, launch: "", control: { id: "", name: "", kind: "" }, op: "click", text: "", timeoutSecs: 10 }),
   },
   mouse: {
     label: "Move or click the mouse",
@@ -307,9 +307,7 @@ export function actionMeta(a: Action): { label: string; icon: LucideIcon; risk: 
     return { label: m.label, icon: m.icon, risk: m.risk };
   }
   const m = ACTIONS[a.type];
-  // Reading text from an app doesn't touch the mouse, the keyboard or the app.
-  const risk = a.type === "useControl" && a.op === "read" ? "safe" : m.risk;
-  return { label: m.label, icon: m.icon, risk };
+  return { label: m.label, icon: m.icon, risk: m.risk };
 }
 
 /** Kinds of controls the engine tells apart (KINDS in platform/ui_windows.rs). */
@@ -333,6 +331,7 @@ const windowText = (w: WindowTarget) => `${w.process || "…"}${w.title ? ` (win
 
 function controlText(c: ControlTarget): string {
   const kind = (CONTROL_KINDS[c.kind] ?? "item").toLowerCase();
+  if (c.picture && (c.pictureOnly || !(c.name || c.id))) return `${kind} in the picture`;
   if (!c.name && !c.id) return `${kind} …`;
   return `${kind}${c.name ? ` “${c.name}”` : ""}${c.id ? ` [${c.id}]` : ""}`;
 }
@@ -397,7 +396,7 @@ export function describeAction(a: Action, tasks?: Task[]): string {
     case "showApp":
       return `Show ${windowText(a.window)}${a.launch ? `, or start ${a.launch}` : ""}`;
     case "useControl": {
-      const where = `${controlText(a.control)} in ${windowText(a.window)}`;
+      const where = `${controlText(a.control)} in ${windowText(a.window)}${a.launch ? ` (or start ${a.launch})` : ""}`;
       return { click: `Press ${where}`, read: `Read ${where}`, setText: `Enter “${a.text}” into ${where}` }[a.op];
     }
     case "mouse": {

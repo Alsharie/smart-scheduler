@@ -462,9 +462,9 @@ export function ConditionFields({ condition, onChange }: { condition: Condition;
           {condition.type === "dayOfWeek" && <DayPicker days={condition.days} onChange={(days) => onChange({ ...condition, days })} />}
           {condition.type === "controlExists" && (
             <div className="space-y-3">
-              <WindowFields window={condition.window} onChange={(window) => onChange({ ...condition, window })} />
-              <ControlFields control={condition.control} onChange={(control) => onChange({ ...condition, control })} />
               <PickButton onPick={(t) => checkPick(t) && onChange({ ...condition, window: t.window, control: t.control })}>Pick on screen</PickButton>
+              <WindowFields window={condition.window} onChange={(window) => onChange({ ...condition, window })} />
+              <ControlFields control={condition.control} onChange={(control) => onChange({ ...condition, control })} pictures />
             </div>
           )}
           {condition.type === "compare" && (

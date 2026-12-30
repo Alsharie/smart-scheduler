@@ -350,7 +350,7 @@ pub enum ServiceOperation {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct WindowTarget {
-    /// Executable name, e.g. `timedoctor2.exe`. Empty = the whole screen (mouse)
+    /// Executable name, e.g. `notepad.exe`. Empty = the whole screen (mouse)
     /// or whatever window is in front (keyboard).
     pub process: String,
     /// Only windows whose title contains this text; empty = any window of the app.
@@ -371,8 +371,8 @@ impl WindowTarget {
     }
 }
 
-/// A button, field or label inside another app, as Windows accessibility sees it.
-/// Every part that is filled in must match.
+/// A button, field or label inside another app. It's found by what the app says about it
+/// (id, text, kind; every part that is filled in must match), else by its picture.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ControlTarget {
@@ -382,11 +382,32 @@ pub struct ControlTarget {
     pub name: String,
     /// `button`, `edit`, `text`, …; empty = any kind.
     pub kind: String,
+    /// What it looks like (PNG, base64). Finds it in apps that don't describe their buttons.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub picture: String,
+    /// The display scale the picture was taken at, as DPI (96 = 100 %).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub picture_dpi: u32,
+    /// Go by the picture alone, for buttons that change (Start/Stop) but keep their id.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub picture_only: bool,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 impl ControlTarget {
+    /// Whether the app's own description of the control can be used to find it.
+    pub fn has_identity(&self) -> bool {
+        !(self.id.trim().is_empty() && self.name.trim().is_empty())
+    }
+
     pub fn describe(&self) -> String {
         let kind = if self.kind.is_empty() { "control" } else { self.kind.as_str() };
+        if !self.picture.is_empty() && (self.picture_only || !self.has_identity()) {
+            return format!("{kind} in the picture");
+        }
         match (self.name.trim(), self.id.trim()) {
             ("", id) => format!("{kind} [{id}]"),
             (name, "") => format!("{kind} \"{name}\""),
@@ -595,9 +616,12 @@ pub enum Action {
         #[serde(default)]
         launch: String,
     },
-    /// Press, read or fill in a control inside another app.
+    /// Press, read or fill in a control inside another app, opening the app if needed.
     UseControl {
         window: WindowTarget,
+        /// Started when the app isn't running or its window can't be brought back.
+        #[serde(default)]
+        launch: String,
         control: ControlTarget,
         op: ControlOp,
         /// The text for `ControlOp::SetText`.
@@ -830,6 +854,11 @@ pub enum PermissionKind {
 }
 
 impl Action {
+    /// Whether the step may start a program besides what [`Self::permission`] covers.
+    pub fn may_start_app(&self) -> bool {
+        matches!(self, Action::UseControl { launch, .. } if !launch.trim().is_empty())
+    }
+
     pub fn permission(&self) -> PermissionKind {
         match self {
             Action::OpenApp { .. } | Action::CloseApp { .. } => PermissionKind::Apps,
@@ -913,8 +942,11 @@ impl Action {
                     format!("Show {} (or start {launch})", window.describe())
                 }
             }
-            Action::UseControl { window, control, op, text, .. } => {
-                let (c, w) = (control.describe(), window.describe());
+            Action::UseControl { window, control, op, text, launch, .. } => {
+                let (c, mut w) = (control.describe(), window.describe());
+                if !launch.trim().is_empty() {
+                    w = format!("{w} (or start {launch})");
+                }
                 match op {
                     ControlOp::Click => format!("Press {c} in {w}"),
                     ControlOp::Read => format!("Read {c} in {w}"),
@@ -1314,6 +1346,10 @@ pub struct PickedTarget {
     pub label: String,
     /// How many controls match `control` (1 = it identifies exactly one).
     pub matches: usize,
+    /// How many places in the app look like `control.picture`.
+    pub picture_matches: usize,
+    /// Full path of the app, when it can be started from there.
+    pub launch: String,
     /// Position on the screen, and from the window's top-left corner.
     pub screen_x: i32,
     pub screen_y: i32,

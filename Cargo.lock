@@ -4307,6 +4307,7 @@ name = "scheduler-core"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "chrono",
  "cron",
  "glob",
@@ -4315,6 +4316,7 @@ dependencies = [
  "log",
  "notify",
  "open",
+ "png",
  "reqwest",
  "rodio",
  "rusqlite",

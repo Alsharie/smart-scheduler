@@ -20,12 +20,22 @@ class Fixture : Form {
   Label status = new Label { Name = "status", Text = "ready", Left = 10, Top = 10, Width = 360 };
   TextBox box = new TextBox { Name = "box", Left = 10, Top = 80, Width = 300, Multiline = true, Height = 50 };
   NotifyIcon tray = new NotifyIcon { Icon = SystemIcons.Information, Text = "SS Fixture Tray", Visible = true };
-  int presses = 0;
+  int presses = 0, looks = 0; bool stop = true;
+  // Draws its own buttons, like apps that tell Windows nothing about them. The left one
+  // turns from "stop" (square) into "play" (triangle) when clicked, and it has a hover colour.
+  Panel canvas = new Panel { Name = "canvas", Left = 10, Top = 260, Width = 360, Height = 60, BackColor = Color.White };
+  int offset = 0; bool hover = false;
+  void Draw(Graphics g) {
+    g.FillRectangle(hover ? Brushes.Orange : Brushes.Navy, 20 + offset, 10, 60, 40);
+    if (stop) g.FillRectangle(Brushes.White, 42 + offset, 22, 16, 16);
+    else g.FillPolygon(Brushes.White, new[] { new Point(42 + offset, 20), new Point(60 + offset, 30), new Point(42 + offset, 40) });
+    g.FillRectangle(Brushes.Navy, 280, 10, 60, 40); g.FillEllipse(Brushes.White, 302, 22, 16, 16);
+  }
   Button Make(string name, string text, int left, EventHandler onClick) {
     var b = new Button { Name = name, Text = text, Left = left, Top = 40, Width = 90 }; b.Click += onClick; Controls.Add(b); return b;
   }
   Fixture() {
-    Text = "SS Fixture Window"; Width = 420; Height = 320; StartPosition = FormStartPosition.CenterScreen;
+    Text = "SS Fixture Window"; Width = 420; Height = 380; StartPosition = FormStartPosition.CenterScreen;
     Controls.Add(status); Controls.Add(box);
     Make("press", "Press me", 10, (s, e) => status.Text = "pressed " + (++presses));
     Make("twinA", "Twin", 110, null); Make("twinB", "Twin", 210, null);
@@ -33,6 +43,15 @@ class Fixture : Form {
     var pad = new Panel { Name = "pad", Left = 10, Top = 150, Width = 360, Height = 100, BackColor = Color.SteelBlue };
     pad.MouseDown += (s, e) => status.Text = e.Button + " x" + e.Clicks;
     Controls.Add(pad);
+    Controls.Add(canvas);
+    canvas.Paint += (s, e) => Draw(e.Graphics);
+    canvas.MouseMove += (s, e) => { bool h = e.X >= 20 + offset && e.X < 80 + offset; if (h != hover) { hover = h; canvas.Invalidate(); } };
+    canvas.MouseLeave += (s, e) => { hover = false; canvas.Invalidate(); };
+    canvas.MouseClick += (s, e) => {
+      if (e.X >= 20 + offset && e.X < 80 + offset) { stop = !stop; status.Text = "canvas " + (++looks); } else status.Text = "canvas missed";
+      canvas.Invalidate();
+    };
+    Make("shift", "Shift", 10, (s, e) => { offset = 120; stop = true; canvas.Invalidate(); Left += 90; Top += 40; }).Top = 325;
     tray.MouseClick += (s, e) => { Show(); WindowState = FormWindowState.Normal; Activate(); };
     FormClosing += (s, e) => { if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); } };
     FormClosed += (s, e) => tray.Dispose();
@@ -77,7 +96,7 @@ fn by_name(name: &str) -> ControlTarget {
 }
 
 fn control(c: ControlTarget, op: ControlOp, text: &str, secs: u64) -> anyhow::Result<(String, Option<String>)> {
-    ui::use_control(&target(), &c, op, text, Duration::from_secs(secs), &CancellationToken::new())
+    ui::use_control(&target(), "", &c, op, text, Duration::from_secs(secs), &CancellationToken::new())
 }
 
 fn read(id: &str) -> String {
@@ -140,16 +159,65 @@ fn drives_a_real_window() {
     assert_eq!((p.window.process.as_str(), p.control.id.as_str()), ("ss-ui-fixture.exe", "press"));
     assert_eq!((p.label.as_str(), p.matches, p.window_x, p.window_y), ("Press me", 1, 60, 82));
 
+    // Recognising a button the app says nothing about, by its picture.
+    let r = |x, y| ui::mouse(MouseOp::Move, x, y, &target(), &c).unwrap();
+    let find_canvas = (240..360).step_by(4).find(|y| {
+        r(50, *y);
+        ui::target_at_cursor(false).unwrap().is_some_and(|p| p.control.id == "canvas")
+    });
+    r(68, find_canvas.expect("canvas") + 30);
+    let started = std::time::Instant::now();
+    let p = ui::target_at_cursor(true).unwrap().unwrap();
+    eprintln!("picking took {:?}, launch {}", started.elapsed(), p.launch);
+    assert!(p.launch.to_lowercase().ends_with("ss-ui-fixture.exe"));
+    assert!(!p.control.picture.is_empty());
+    assert_eq!(p.picture_matches, 1);
+    let by_look = ControlTarget { picture_only: true, ..p.control.clone() };
+    assert!(ui::control_exists(&target(), &by_look).unwrap());
+    let started = std::time::Instant::now();
+    let how = control(by_look.clone(), ControlOp::Click, "", 3).unwrap().0;
+    eprintln!("pressing by picture took {:?}", started.elapsed());
+    assert!(how.contains("recognised by how it looks"), "{how}");
+    assert_eq!(read("status"), "canvas 1");
+    // It now shows "play", so it must not be pressed again, even though it's still there.
+    assert!(!ui::control_exists(&target(), &by_look).unwrap());
+    let e = control(by_look.clone(), ControlOp::Click, "", 0).unwrap_err().to_string();
+    assert!(e.contains("Couldn't find"), "{e}");
+    assert_eq!(read("status"), "canvas 1");
+    // Moved within the window, and the window moved too.
+    control(by_id("shift"), ControlOp::Click, "", 3).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    control(by_look.clone(), ControlOp::Click, "", 3).unwrap();
+    assert_eq!(read("status"), "canvas 2");
+
+    // One step does it all: minimized, it's restored and the button found by its look.
+    control(by_id("shift"), ControlOp::Click, "", 3).unwrap();
+    ui::keyboard(KeyboardOp::Press, "Alt+Space, N", &target(), &c).unwrap();
+    std::thread::sleep(Duration::from_millis(600));
+    control(by_look.clone(), ControlOp::Click, "", 5).unwrap();
+    assert_eq!(read("status"), "canvas 3");
+    // And from the tray.
+    control(by_id("shift"), ControlOp::Click, "", 3).unwrap();
+    ui::keyboard(KeyboardOp::Press, "Alt+F4", &target(), &c).unwrap();
+    std::thread::sleep(Duration::from_millis(600));
+    control(by_look, ControlOp::Click, "", 5).unwrap();
+    assert_eq!(read("status"), "canvas 4");
+
     // Minimized, then closed to the tray.
     ui::keyboard(KeyboardOp::Press, "Alt+Space, N", &target(), &c).unwrap();
     std::thread::sleep(Duration::from_millis(600));
     assert!(ui::show_app(&target(), "", &c).unwrap().starts_with("Brought to the front"));
     ui::keyboard(KeyboardOp::Press, "Alt+F4", &target(), &c).unwrap();
     std::thread::sleep(Duration::from_millis(600));
-    let e = control(by_id("press"), ControlOp::Click, "", 0).unwrap_err().to_string();
-    assert!(e.contains("no open window"), "{e}");
     let how = ui::show_app(&target(), "", &c).unwrap();
     assert!(how.starts_with("Opened from the tray"), "{how}");
     control(by_id("press"), ControlOp::Click, "", 3).unwrap();
     assert_eq!(read("status"), "pressed 3");
+
+    // Not running at all: the step starts it.
+    drop(_app);
+    let path = exe.to_string_lossy();
+    ui::use_control(&target(), &path, &by_id("press"), ControlOp::Click, "", Duration::from_secs(10), &c).unwrap();
+    assert_eq!(read("status"), "pressed 1");
+    let _ = Command::new("taskkill").args(["/F", "/IM", "ss-ui-fixture.exe"]).output();
 }

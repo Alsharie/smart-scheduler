@@ -146,7 +146,10 @@ impl Exec<'_> {
                 self.set_current_step(Some(name.clone()));
                 self.list_prefix = prefix.to_string();
                 let perms = self.inner.settings().permissions;
-                let kind = step.action.permission();
+                let mut kind = step.action.permission();
+                if perms.allows(kind) && step.action.may_start_app() {
+                    kind = PermissionKind::Apps;
+                }
                 let result = if !perms.allows(kind) {
                     Err((
                         ActionFailure {
@@ -448,12 +451,13 @@ impl Exec<'_> {
                 let (w, l) = (crate::vars::expand_window(window, &self.ctx), self.text(launch));
                 self.desktop(move |cancel| crate::platform::ui::show_app(&w, &l, cancel).map(ActionOutput::msg)).await
             }
-            Action::UseControl { window, control, op, text, timeout_secs } => {
+            Action::UseControl { window, launch, control, op, text, timeout_secs } => {
                 let w = crate::vars::expand_window(window, &self.ctx);
                 let c = crate::vars::expand_control(control, &self.ctx);
+                let launch = self.text(launch);
                 let (op, text, wait) = (*op, self.text(text), Duration::from_secs(*timeout_secs as u64));
                 self.desktop(move |cancel| {
-                    let (message, value) = crate::platform::ui::use_control(&w, &c, op, &text, wait, cancel)?;
+                    let (message, value) = crate::platform::ui::use_control(&w, &launch, &c, op, &text, wait, cancel)?;
                     Ok(ActionOutput { message, value, ..Default::default() })
                 })
                 .await

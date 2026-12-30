@@ -186,7 +186,7 @@ pub fn expand_window(w: &crate::model::WindowTarget, ctx: &RunContext) -> crate:
 
 /// Expand the variables in the description of a control.
 pub fn expand_control(c: &crate::model::ControlTarget, ctx: &RunContext) -> crate::model::ControlTarget {
-    crate::model::ControlTarget { id: c.id.clone(), name: expand(&c.name, ctx), kind: c.kind.clone() }
+    crate::model::ControlTarget { name: expand(&c.name, ctx), ..c.clone() }
 }
 
 /// Expand variables including `{{secret:NAME}}` (web requests only).

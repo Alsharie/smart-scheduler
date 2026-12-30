@@ -86,7 +86,7 @@ export type Action =
   | { type: "zip"; source: string; destination: string; overwrite: boolean }
   | { type: "unzip"; archive: string; destination: string; overwrite: boolean }
   | { type: "showApp"; window: WindowTarget; launch: string }
-  | { type: "useControl"; window: WindowTarget; control: ControlTarget; op: ControlOp; text: string; timeoutSecs: number }
+  | { type: "useControl"; window: WindowTarget; launch: string; control: ControlTarget; op: ControlOp; text: string; timeoutSecs: number }
   | { type: "mouse"; op: MouseOp; x: number; y: number; window: WindowTarget }
   | { type: "keyboard"; op: KeyboardOp; value: string; window: WindowTarget };
 
@@ -95,11 +95,16 @@ export interface WindowTarget {
   process: string;
   title: string;
 }
-/** A button, field or label in another app; every filled-in part must match. */
+/** A button, field or label in another app: found by id, text and kind (every filled-in part must match), else by its picture. */
 export interface ControlTarget {
   id: string;
   name: string;
   kind: string;
+  /** What it looks like (PNG, base64), and the display scale it was taken at. */
+  picture?: string;
+  pictureDpi?: number;
+  /** Go by the picture alone. */
+  pictureOnly?: boolean;
 }
 export type ControlOp = "click" | "read" | "setText";
 export type MouseOp = "move" | "click" | "doubleClick" | "rightClick";
@@ -112,6 +117,8 @@ export interface PickedTarget {
   control: ControlTarget;
   label: string;
   matches: number;
+  pictureMatches: number;
+  launch: string;
   screenX: number;
   screenY: number;
   windowX: number;

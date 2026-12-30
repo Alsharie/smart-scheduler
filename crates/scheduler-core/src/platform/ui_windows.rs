@@ -11,8 +11,13 @@ use tokio_util::sync::CancellationToken;
 use windows::core::{w, Interface, BOOL, BSTR, HSTRING, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
-use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTONULL};
+use windows::Win32::Graphics::Gdi::{
+    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits, GetMonitorInfoW,
+    MonitorFromPoint, MonitorFromWindow, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS,
+    MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, SRCCOPY,
+};
 use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_DWORD,
@@ -28,13 +33,15 @@ use windows::Win32::System::Threading::{
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::HiDpi::{
-    SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    GetDpiForMonitor, SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    MDT_EFFECTIVE_DPI,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::executor::MAX_CONTROL_TEXT;
 use crate::model::{ControlOp, ControlTarget, KeyboardOp, MouseOp, PickedTarget, WindowTarget};
+use crate::picture::{self, Picture};
 
 const POLL: Duration = Duration::from_millis(200);
 /// How long an app gets to show its window after its tray icon is clicked / it's started.
@@ -96,6 +103,10 @@ fn ensure_desktop_available() -> Result<()> {
 
 /// `C:\…\app.exe` → `app.exe`, lower case.
 fn process_name(pid: u32) -> Option<String> {
+    process_path(pid)?.rsplit('\\').next().map(str::to_lowercase)
+}
+
+fn process_path(pid: u32) -> Option<String> {
     // SAFETY: the buffer outlives the call and `len` holds its size; the handle is closed.
     unsafe {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
@@ -104,8 +115,7 @@ fn process_name(pid: u32) -> Option<String> {
         let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len);
         let _ = CloseHandle(h);
         ok.ok()?;
-        let path = String::from_utf16_lossy(&buf[..len as usize]);
-        path.rsplit('\\').next().map(str::to_lowercase)
+        Some(String::from_utf16_lossy(&buf[..len as usize]))
     }
 }
 
@@ -388,6 +398,9 @@ fn find_controls(
     windows: &[Win],
     c: &ControlTarget,
 ) -> windows::core::Result<Vec<(Win, IUIAutomationElement)>> {
+    if !c.has_identity() {
+        return Ok(Vec::new());
+    }
     let (id, name, kind) = (c.id.trim(), c.name.trim(), c.kind.trim());
     let (property, value) = if id.is_empty() { (UIA_NamePropertyId, name) } else { (UIA_AutomationIdPropertyId, id) };
     let mut out: Vec<(Win, IUIAutomationElement)> = Vec::new();
@@ -421,13 +434,46 @@ fn visible_windows(target: &WindowTarget) -> Vec<Win> {
 
 /// Whether at least one matching control is on screen right now.
 pub fn control_exists(target: &WindowTarget, control: &ControlTarget) -> Result<bool> {
-    let uia = automation()?;
-    Ok(!find_controls(&uia, &visible_windows(target), control)?.is_empty())
+    let _dpi = DpiScope::new();
+    let windows = visible_windows(target);
+    if !control.picture_only && !find_controls(&automation()?, &windows, control)?.is_empty() {
+        return Ok(true);
+    }
+    if control.picture.is_empty() || windows.is_empty() {
+        return Ok(false);
+    }
+    ensure_desktop_available()?;
+    let wanted = Picture::from_base64(&control.picture).map_err(|e| anyhow!(e))?;
+    let seen = || !find_picture(&windows, &wanted, control.picture_dpi).is_empty();
+    if seen() {
+        return Ok(true);
+    }
+    // Buttons look different while the pointer is on them: look again with it out of the way.
+    let mut p = POINT::default();
+    // SAFETY: `p` is a valid out pointer.
+    let over = unsafe { GetCursorPos(&mut p) }.is_ok() && windows.iter().any(|w| w.hwnd == root_window_at(p));
+    if !over {
+        return Ok(false);
+    }
+    park_pointer(windows[0].hwnd);
+    std::thread::sleep(HOVER_FADE);
+    let found = seen();
+    // SAFETY: no pointers involved.
+    let _ = unsafe { SetCursorPos(p.x, p.y) };
+    Ok(found)
 }
 
-/// Press, read or fill in a control. Returns (message, the control's text for `Read`).
+/// Where a control was found: as the app describes it, or by its picture.
+enum Found {
+    Control(Win, IUIAutomationElement),
+    Spot(Win, POINT),
+}
+
+/// Press, read or fill in a control, opening the app first if its window is minimized,
+/// closed to the tray or not there. Returns (message, the control's text for `Read`).
 pub fn use_control(
     target: &WindowTarget,
+    launch: &str,
     control: &ControlTarget,
     op: ControlOp,
     text: &str,
@@ -437,32 +483,72 @@ pub fn use_control(
     let _dpi = DpiScope::new();
     let uia = automation()?;
     let what = control.describe();
-    let end = Instant::now() + timeout;
-    let (win, element) = loop {
+    // Reading and filling in need the app's cooperation; a picture only says where to click.
+    let wanted = if op == ControlOp::Click && !control.picture.is_empty() {
+        Some(Picture::from_base64(&control.picture).map_err(|e| anyhow!(e))?)
+    } else {
+        None
+    };
+    let by_picture_only = control.picture_only && wanted.is_some();
+    let mut end = Instant::now() + timeout;
+    let (mut opened, mut parked) = (false, false);
+    let found = loop {
         let windows = visible_windows(target);
-        let mut found = find_controls(&uia, &windows, control)?;
-        let problem = match found.len() {
-            1 => {
-                let (w, e) = found.remove(0);
-                // SAFETY: property read on a live element.
-                if op == ControlOp::Read || unsafe { e.CurrentIsEnabled() }.is_ok_and(|b| b.as_bool()) {
-                    break (w, e);
+        let mut found = if by_picture_only { Vec::new() } else { find_controls(&uia, &windows, control)? };
+        let count = found.len();
+        // SAFETY: plain query on a window handle.
+        let on_desktop = || main_window(target).is_some_and(|w| !unsafe { IsIconic(w.hwnd) }.as_bool());
+        let problem = if count == 1 {
+            let (w, e) = found.remove(0);
+            // SAFETY: property read on a live element.
+            if op == ControlOp::Read || unsafe { e.CurrentIsEnabled() }.is_ok_and(|b| b.as_bool()) {
+                break Found::Control(w, e);
+            }
+            format!("The {what} is greyed out")
+        } else if count == 0 && !opened && !on_desktop() {
+            opened = true;
+            if let Err(e) = show_app(target, launch, cancel) {
+                // Some apps only show small windows that don't count as the app's main one.
+                if cancel.is_cancelled() || visible_windows(target).is_empty() {
+                    return Err(e);
                 }
-                format!("The {what} is greyed out")
             }
-            0 if windows.is_empty() => {
-                if super::processes::is_running(&target.process) {
-                    format!("{} has no open window. Add a \"Show an app\" step before this one", target.describe())
-                } else {
-                    format!("{} isn't running. Add a \"Show an app\" step before this one", target.process)
+            end = Instant::now() + timeout;
+            continue;
+        } else if windows.is_empty() {
+            format!("{} has no open window", target.describe())
+        } else {
+            ensure_reachable(&windows[0])?;
+            let spots = match &wanted {
+                Some(p) => {
+                    ensure_desktop_available()?;
+                    let front = main_window(target).unwrap_or_else(|| windows[0].clone());
+                    if !activate(&front, cancel)? {
+                        bail!("Windows didn't let {} come to the front", front.process);
+                    }
+                    // Buttons look different while the pointer is on them, which could leave a
+                    // similar one as the only match.
+                    if !parked {
+                        parked = true;
+                        park_pointer(front.hwnd);
+                        pause(HOVER_FADE, cancel)?;
+                    }
+                    find_picture(&visible_windows(target), p, control.picture_dpi)
                 }
+                None => Vec::new(),
+            };
+            match (spots.len(), count) {
+                (1, _) => {
+                    let (w, p) = spots.into_iter().next().expect("one spot");
+                    break Found::Spot(w, p);
+                }
+                (0, 0) => format!("Couldn't find the {what} in {}", target.describe()),
+                // Never guess which one was meant.
+                (0, n) => {
+                    format!("{n} controls match {what} in {}. Pick it again or add its text or kind", target.describe())
+                }
+                (n, _) => format!("{n} places in {} look like the {what}, so nothing was pressed", target.describe()),
             }
-            0 => {
-                ensure_reachable(&windows[0])?;
-                format!("Couldn't find the {what} in {}", target.describe())
-            }
-            // Never guess which one was meant.
-            n => format!("{n} controls match {what} in {}. Pick it again or add its text or kind", target.describe()),
         };
         if Instant::now() >= end {
             bail!("{problem}");
@@ -472,6 +558,13 @@ pub fn use_control(
     if cancel.is_cancelled() {
         bail!("Cancelled");
     }
+    let (win, element) = match found {
+        Found::Control(w, e) => (w, e),
+        Found::Spot(w, p) => {
+            click_at(p, MouseOp::Click, Some(&w), cancel).with_context(|| format!("pressing the {what}"))?;
+            return Ok((format!("Pressed the {what}, recognised by how it looks"), None));
+        }
+    };
     match op {
         ControlOp::Click => {
             press(&win, &element, cancel).with_context(|| format!("pressing the {what}"))?;
@@ -646,7 +739,7 @@ fn click_tray_icon(target: &WindowTarget, cancel: &CancellationToken) -> Result<
             };
             let mut hits = pick(&|name| tooltip_matches(name, &hints));
             if hits.is_empty() && nameless && memory.pinned == pinned {
-                // Some apps never set a tooltip (Time Doctor). A lone unnamed icon in the
+                // Some apps never set a tooltip. A lone unnamed icon in the
                 // part of the tray where this app's icon lives has to be it.
                 hits = pick(&|name| name.is_empty());
                 if hits.len() > 1 {
@@ -688,6 +781,147 @@ fn click_tray_icon(target: &WindowTarget, cancel: &CancellationToken) -> Result<
         }
     }
     bail!("Its tray icon wasn't found")
+}
+
+// ------------------------------------------------------------------ recognising pictures
+
+/// How long hover effects and tooltips get to fade once the pointer has moved away.
+const HOVER_FADE: Duration = Duration::from_millis(400);
+/// `PW_RENDERFULLCONTENT`: include what the graphics card draws (browsers, Electron, Qt).
+const FULL_CONTENT: PRINT_WINDOW_FLAGS = PRINT_WINDOW_FLAGS(2);
+
+/// The scale of the monitor a window is on, as DPI.
+fn dpi_of(hwnd: HWND) -> u32 {
+    let (mut x, mut y) = (96, 96);
+    // SAFETY: valid out pointers.
+    let _ = unsafe {
+        GetDpiForMonitor(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &mut x, &mut y)
+    };
+    x
+}
+
+/// Move the pointer to the monitor's top-left corner, out of the way of buttons.
+fn park_pointer(hwnd: HWND) {
+    let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    // SAFETY: `info` is a valid out pointer with its size set.
+    unsafe {
+        if GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() {
+            let _ = SetCursorPos(info.rcMonitor.left, info.rcMonitor.top);
+        }
+    }
+}
+
+/// What a window looks like now, with its position. In front, that's what is on the
+/// screen; otherwise the window is asked to draw itself.
+fn capture(w: &Win) -> Option<(RECT, Picture)> {
+    let r = window_rect(w.hwnd)?;
+    let (width, height) = (r.right - r.left, r.bottom - r.top);
+    if !(1..=16_384).contains(&width) || !(1..=16_384).contains(&height) {
+        return None;
+    }
+    let mut info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width,
+            biHeight: -height, // rows from the top
+            biPlanes: 1,
+            biBitCount: 32,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut bgra = vec![0u8; width as usize * height as usize * 4];
+    // SAFETY: every handle is released below; `bgra` holds width × height 32-bit pixels.
+    let ok = unsafe {
+        let screen = GetDC(None);
+        let memory = CreateCompatibleDC(Some(screen));
+        let bitmap = CreateCompatibleBitmap(screen, width, height);
+        let before = SelectObject(memory, bitmap.into());
+        let drawn = if is_in_front(w) {
+            BitBlt(memory, 0, 0, width, height, Some(screen), r.left, r.top, SRCCOPY).is_ok()
+        } else {
+            PrintWindow(w.hwnd, memory, FULL_CONTENT).as_bool()
+        };
+        SelectObject(memory, before);
+        let lines =
+            GetDIBits(memory, bitmap, 0, height as u32, Some(bgra.as_mut_ptr().cast()), &mut info, DIB_RGB_COLORS);
+        let _ = DeleteObject(bitmap.into());
+        let _ = DeleteDC(memory);
+        ReleaseDC(None, screen);
+        drawn && lines == height
+    };
+    let rgb = bgra.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0]]).collect();
+    ok.then_some((r, Picture { width: width as usize, height: height as usize, rgb }))
+}
+
+/// The centres of all places in these windows that look like `wanted`.
+fn find_picture(windows: &[Win], wanted: &Picture, taken_at_dpi: u32) -> Vec<(Win, POINT)> {
+    let mut hits: Vec<((Win, POINT), f64)> = Vec::new();
+    for w in windows {
+        // SAFETY: plain query on a window handle.
+        if unsafe { IsIconic(w.hwnd) }.as_bool() || is_cloaked(w.hwnd) {
+            continue;
+        }
+        let Some((r, scene)) = capture(w) else { continue };
+        let factor = if taken_at_dpi == 0 { 1.0 } else { dpi_of(w.hwnd) as f64 / taken_at_dpi as f64 };
+        let resized = (factor - 1.0).abs() > 0.01;
+        let scaled = if resized { wanted.resized(factor) } else { wanted.clone() };
+        for m in scaled.find_in(&scene, picture::min_score(resized)) {
+            let p = POINT { x: r.left + (m.x + scaled.width / 2) as i32, y: r.top + (m.y + scaled.height / 2) as i32 };
+            // A dialog is also visible through its owner's rectangle.
+            let seen = |o: &POINT| (o.x - p.x).abs() < 4 && (o.y - p.y).abs() < 4;
+            if !hits.iter().any(|((_, o), _)| seen(o)) {
+                hits.push(((w.clone(), p), m.score));
+            }
+        }
+    }
+    picture::contenders(hits)
+}
+
+/// The part of a window to remember: the button itself, or the surroundings of the
+/// pointer when the app doesn't say where its buttons are. `p` ends up in the middle.
+fn area_to_remember(p: POINT, element: Option<RECT>, window: RECT, dpi: u32) -> Option<RECT> {
+    let px = |n: i32| n * dpi as i32 / 96;
+    if let Some(e) = element {
+        let (w, h) = (e.right - e.left, e.bottom - e.top);
+        let inside =
+            e.left >= window.left && e.top >= window.top && e.right <= window.right && e.bottom <= window.bottom;
+        if inside && (px(10)..=px(320)).contains(&w) && (px(10)..=px(120)).contains(&h) {
+            return Some(e);
+        }
+    }
+    let half_w = px(32).min(p.x - window.left).min(window.right - p.x);
+    let half_h = px(18).min(p.y - window.top).min(window.bottom - p.y);
+    (half_w >= 5 && half_h >= 5).then(|| RECT {
+        left: p.x - half_w,
+        top: p.y - half_h,
+        right: p.x + half_w,
+        bottom: p.y + half_h,
+    })
+}
+
+/// Take the picture of what's under the pointer, with the pointer out of the way.
+fn remember_look(w: &Win, p: POINT, element: Option<RECT>, target: &WindowTarget, out: &mut PickedTarget) {
+    let dpi = dpi_of(w.hwnd);
+    park_pointer(w.hwnd);
+    std::thread::sleep(HOVER_FADE);
+    let shot = capture(w);
+    if let Some((r, scene)) = shot {
+        if let Some(a) = area_to_remember(p, element, r, dpi) {
+            let look = scene.crop(
+                (a.left - r.left) as usize,
+                (a.top - r.top) as usize,
+                (a.right - a.left) as usize,
+                (a.bottom - a.top) as usize,
+            );
+            if let (false, Ok(encoded)) = (look.is_plain(), look.to_base64()) {
+                out.picture_matches = find_picture(&visible_windows(target), &look, dpi).len();
+                (out.control.picture, out.control.picture_dpi) = (encoded, dpi);
+            }
+        }
+    }
+    // SAFETY: no pointers involved.
+    let _ = unsafe { SetCursorPos(p.x, p.y) };
 }
 
 // ------------------------------------------------------------------ mouse and keyboard
@@ -908,7 +1142,12 @@ pub fn target_at_cursor(verify: bool) -> Result<Option<PickedTarget>> {
     };
     let uia = automation()?;
     // SAFETY: COM calls on live interfaces.
-    let Ok(mut e) = (unsafe { uia.ElementFromPoint(p) }) else { return Ok(Some(out)) };
+    let Ok(mut e) = (unsafe { uia.ElementFromPoint(p) }) else {
+        if verify {
+            finish_pick(hwnd, pid, p, None, &mut out);
+        }
+        return Ok(Some(out));
+    };
     if !CLICKABLE.contains(&kind_of(&e)) {
         // The pointer is usually over the label or icon inside a button.
         if let Ok(walker) = unsafe { uia.ControlViewWalker() } {
@@ -927,11 +1166,11 @@ pub fn target_at_cursor(verify: bool) -> Result<Option<PickedTarget>> {
     let (id, kind) = (id_of(&e), kind_of(&e).to_string());
     // The text may change (a clock, a counter) or be translated, so prefer the id alone.
     out.control = if id.is_empty() {
-        ControlTarget { id, name: out.label.clone(), kind }
+        ControlTarget { id, name: out.label.clone(), kind, ..Default::default() }
     } else {
-        ControlTarget { id, name: String::new(), kind }
+        ControlTarget { id, kind, ..Default::default() }
     };
-    if verify && !(out.control.id.is_empty() && out.control.name.is_empty()) {
+    if verify && out.control.has_identity() {
         let windows = visible_windows(&out.window);
         let count = |c: &ControlTarget| find_controls(&uia, &windows, c).map_or(0, |f| f.len());
         out.matches = count(&out.control);
@@ -943,7 +1182,25 @@ pub fn target_at_cursor(verify: bool) -> Result<Option<PickedTarget>> {
             }
         }
     }
+    if verify {
+        // Only a button's own outline is worth remembering, not a whole page or panel.
+        let outline = CLICKABLE.contains(&kind_of(&e)).then(|| unsafe { e.CurrentBoundingRectangle() }.ok()).flatten();
+        finish_pick(hwnd, pid, p, outline, &mut out);
+    }
     Ok(Some(out))
+}
+
+/// Add what the pick needs to work later: the button's look, and where the app starts from.
+fn finish_pick(hwnd: HWND, pid: u32, p: POINT, outline: Option<RECT>, out: &mut PickedTarget) {
+    let target = out.window.clone();
+    let w =
+        Win { hwnd, pid, process: target.process.clone(), title: out.window_title.clone(), visible: true, main: true };
+    remember_look(&w, p, outline, &target, out);
+    // Store apps can't be started from their file, and Explorer hosts other things.
+    let path = process_path(pid).unwrap_or_default();
+    if target.title.is_empty() && !path.to_lowercase().contains("\\windowsapps\\") {
+        out.launch = path;
+    }
 }
 
 #[cfg(test)]
@@ -952,9 +1209,9 @@ mod tests {
 
     #[test]
     fn tooltips_match_loosely_but_not_blindly() {
-        let hints = vec!["Time Doctor 2".to_string(), "timedoctor2".to_string(), String::new()];
-        assert!(tooltip_matches("Time Doctor 2\nTracking: 02:20", &hints));
-        assert!(tooltip_matches("time doctor", &hints));
+        let hints = vec!["Music Player 2".to_string(), "musicplayer2".to_string(), String::new()];
+        assert!(tooltip_matches("Music Player 2\nPlaying: 02:20", &hints));
+        assert!(tooltip_matches("music player", &hints));
         assert!(!tooltip_matches("", &hints));
         assert!(!tooltip_matches("Windscribe", &hints));
         assert!(!tooltip_matches("2", &hints));
@@ -965,7 +1222,8 @@ mod tests {
         let ghost = WindowTarget { process: "no-such-app-ss.exe".into(), title: String::new() };
         let c = ControlTarget { name: "OK".into(), ..Default::default() };
         assert!(!control_exists(&ghost, &c).unwrap());
-        let e = use_control(&ghost, &c, ControlOp::Click, "", Duration::ZERO, &CancellationToken::new()).unwrap_err();
+        let e =
+            use_control(&ghost, "", &c, ControlOp::Click, "", Duration::ZERO, &CancellationToken::new()).unwrap_err();
         assert!(e.to_string().contains("isn't running"), "{e}");
     }
 }

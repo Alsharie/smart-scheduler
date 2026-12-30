@@ -263,11 +263,13 @@ const samplePrompt = {
 };
 
 const samplePick = {
-  window: { process: "timedoctor2.exe", title: "" },
-  windowTitle: "Time Doctor 2",
-  control: { id: "ActivityBar.contents.actionButton", name: "", kind: "button" },
-  label: "",
+  window: { process: "exampleapp.exe", title: "" },
+  windowTitle: "Example App",
+  control: { id: "", name: "Stop", kind: "button", picture: "iVBORw0KGgoAAAANSUhEUgAAAGAAAAAoCAIAAACO8WhuAAAAgklEQVR42u3Yuw3AIAwFQAaiz/5lpiILRJFBdhHr0Kv4CHGFBYz7mvKRgQAQIECAAAECBEgAAQLUG2gFWmRy+pxMoK1DAgJUA3S2Y2TorAcQoGZAW2uzgLoVaUCAygpNXcUBBOjXQHU1KHKT7vZYBQTIfxAgAQQIECBAgAABAiTveQABclm/BUEysQAAAABJRU5ErkJggg==", pictureDpi: 96 },
+  label: "Stop",
   matches: 1,
+  pictureMatches: 1,
+  launch: "C:\\Program Files\\Example App\\exampleapp.exe",
   screenX: 1240,
   screenY: 990,
   windowX: 40,

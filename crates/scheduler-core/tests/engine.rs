@@ -464,12 +464,32 @@ fn desktop_steps_json_shape_and_validation() {
     let window = WindowTarget { process: "app.exe".into(), title: String::new() };
     let nothing = Action::UseControl {
         window: window.clone(),
+        launch: String::new(),
         control: ControlTarget { kind: "button".into(), ..Default::default() },
         op: ControlOp::Click,
         text: String::new(),
         timeout_secs: 1,
     };
     assert!(validate_action(&nothing).is_err());
+
+    // A picture is enough to press something, but not to read it.
+    let look = scheduler_core::picture::Picture {
+        width: 20,
+        height: 20,
+        rgb: (0..400).flat_map(|i| if i % 20 < 10 { [0; 3] } else { [255; 3] }).collect(),
+    };
+    let by_look = |op, picture: String| Action::UseControl {
+        window: window.clone(),
+        launch: String::new(),
+        control: ControlTarget { picture, picture_dpi: 96, ..Default::default() },
+        op,
+        text: String::new(),
+        timeout_secs: 1,
+    };
+    let encoded = look.to_base64().unwrap();
+    assert!(validate_action(&by_look(ControlOp::Click, encoded.clone())).is_ok());
+    assert!(validate_action(&by_look(ControlOp::Read, encoded)).is_err());
+    assert!(validate_action(&by_look(ControlOp::Click, "broken".into())).is_err());
     assert!(validate_action(&Action::ShowApp { window: WindowTarget::default(), launch: String::new() }).is_err());
     let press_keys =
         |value: &str| Action::Keyboard { op: KeyboardOp::Press, value: value.into(), window: window.clone() };
@@ -493,6 +513,21 @@ fn desktop_steps_respect_their_permission_and_condition() {
     let run = wait_for_run(&e, e.run_quick(mv).unwrap().unwrap(), Duration::from_secs(10));
     assert_eq!(run.status, RunStatus::Failed);
     assert!(run.error.unwrap().contains("Control the mouse, keyboard and other apps"));
+
+    // A button step that may start its app also needs the permission to open apps.
+    let mut s = e.settings();
+    (s.permissions.input, s.permissions.apps) = (true, false);
+    e.save_settings(s).unwrap();
+    let press = Action::UseControl {
+        window: WindowTarget { process: "no-such-app-ss.exe".into(), title: String::new() },
+        launch: "no-such-app-ss.exe".into(),
+        control: ControlTarget { name: "Stop".into(), ..Default::default() },
+        op: ControlOp::Click,
+        text: String::new(),
+        timeout_secs: 0,
+    };
+    let run = wait_for_run(&e, e.run_quick(press).unwrap().unwrap(), Duration::from_secs(10));
+    assert!(run.error.unwrap().contains("permission is turned off"));
 
     // An app that isn't running has nothing on screen.
     let when = Condition {

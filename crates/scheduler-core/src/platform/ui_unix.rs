@@ -25,6 +25,7 @@ pub fn control_exists(_target: &WindowTarget, _control: &ControlTarget) -> Resul
 
 pub fn use_control(
     _target: &WindowTarget,
+    _launch: &str,
     _control: &ControlTarget,
     _op: ControlOp,
     _text: &str,

@@ -4,7 +4,7 @@ use std::path::{Component, Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use crate::model::{Action, ControlTarget, KeyboardOp, LoopSource, Step, Task, WindowTarget};
+use crate::model::{Action, ControlOp, ControlTarget, KeyboardOp, LoopSource, Step, Task, WindowTarget};
 
 /// Fingerprint of exactly what a task executes. The engine refuses to run a task
 /// whose current steps don't match the fingerprint the user approved in the UI,
@@ -257,11 +257,17 @@ fn validate_window(w: &WindowTarget, required: bool) -> Result<(), String> {
 }
 
 fn validate_control(c: &ControlTarget) -> Result<(), String> {
-    if c.id.trim().is_empty() && c.name.trim().is_empty() {
-        Err("Choose a button or field: pick it on screen, or enter its text or id".into())
-    } else {
-        Ok(())
+    if !c.picture.is_empty() {
+        let p = crate::picture::Picture::from_base64(&c.picture)?;
+        if p.is_plain() {
+            return Err("The button's picture is just one colour. Pick it again, pointing at its text or icon".into());
+        }
+    } else if c.picture_only {
+        return Err("Pick the button on screen first, so there is a picture to compare with".into());
+    } else if !c.has_identity() {
+        return Err("Choose a button or field: pick it on screen, or enter its text or id".into());
     }
+    Ok(())
 }
 
 fn require(value: &str, what: &str) -> Result<(), String> {
@@ -361,9 +367,14 @@ pub fn validate_action(action: &Action) -> Result<(), String> {
             require(destination, "Destination folder")
         }
         Action::ShowApp { window, .. } => validate_window(window, true),
-        Action::UseControl { window, control, timeout_secs, .. } => {
+        Action::UseControl { window, control, op, timeout_secs, .. } => {
             validate_window(window, true)?;
             validate_control(control)?;
+            if *op != ControlOp::Click && !control.has_identity() {
+                return Err(
+                    "This app doesn't describe that spot, so it can only be pressed, not read or filled in".into()
+                );
+            }
             if *timeout_secs > 3600 {
                 return Err("Wait at most an hour for the control to appear".into());
             }

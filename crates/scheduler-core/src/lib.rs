@@ -11,6 +11,7 @@ pub mod host;
 pub mod keys;
 pub mod model;
 pub mod monitors;
+pub mod picture;
 pub mod platform;
 pub mod safety;
 pub mod schedule;
