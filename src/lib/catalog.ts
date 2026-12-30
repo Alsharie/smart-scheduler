@@ -307,7 +307,9 @@ export function actionMeta(a: Action): { label: string; icon: LucideIcon; risk: 
     return { label: m.label, icon: m.icon, risk: m.risk };
   }
   const m = ACTIONS[a.type];
-  return { label: m.label, icon: m.icon, risk: m.risk };
+  // Reading text from an app doesn't touch the mouse, the keyboard or the app.
+  const risk = a.type === "useControl" && a.op === "read" ? "safe" : m.risk;
+  return { label: m.label, icon: m.icon, risk };
 }
 
 /** Kinds of controls the engine tells apart (KINDS in platform/ui_windows.rs). */
