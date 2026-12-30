@@ -84,7 +84,39 @@ export type Action =
   | { type: "if"; when: Condition; thenSteps: Step[]; elseSteps: Step[] }
   | { type: "forEach"; source: LoopSource; steps: Step[]; maxItems: number }
   | { type: "zip"; source: string; destination: string; overwrite: boolean }
-  | { type: "unzip"; archive: string; destination: string; overwrite: boolean };
+  | { type: "unzip"; archive: string; destination: string; overwrite: boolean }
+  | { type: "showApp"; window: WindowTarget; launch: string }
+  | { type: "useControl"; window: WindowTarget; control: ControlTarget; op: ControlOp; text: string; timeoutSecs: number }
+  | { type: "mouse"; op: MouseOp; x: number; y: number; window: WindowTarget }
+  | { type: "keyboard"; op: KeyboardOp; value: string; window: WindowTarget };
+
+/** Which app's windows a desktop step works with. */
+export interface WindowTarget {
+  process: string;
+  title: string;
+}
+/** A button, field or label in another app; every filled-in part must match. */
+export interface ControlTarget {
+  id: string;
+  name: string;
+  kind: string;
+}
+export type ControlOp = "click" | "read" | "setText";
+export type MouseOp = "move" | "click" | "doubleClick" | "rightClick";
+export type KeyboardOp = "type" | "press";
+
+/** What was under the pointer when picking on screen. */
+export interface PickedTarget {
+  window: WindowTarget;
+  windowTitle: string;
+  control: ControlTarget;
+  label: string;
+  matches: number;
+  screenX: number;
+  screenY: number;
+  windowX: number;
+  windowY: number;
+}
 
 export type LoopSource =
   | { kind: "files"; folder: string; pattern: string; recursive: boolean; includeFolders: boolean }
@@ -130,7 +162,8 @@ export type Check =
   | { type: "timeBetween"; start: NaiveTime; end: NaiveTime }
   | { type: "dayOfWeek"; days: number[] }
   | { type: "previousStepSucceeded" }
-  | { type: "compare"; left: string; op: CompareOp; right: string };
+  | { type: "compare"; left: string; op: CompareOp; right: string }
+  | { type: "controlExists"; window: WindowTarget; control: ControlTarget };
 
 export type Condition = Check & { negate: boolean };
 
@@ -228,6 +261,7 @@ export interface Permissions {
   services: boolean;
   system: boolean;
   network: boolean;
+  input: boolean;
   approvedServices: string[];
   powershellBypass: boolean;
 }

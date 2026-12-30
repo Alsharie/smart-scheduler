@@ -40,8 +40,11 @@ import {
   PackageOpen,
   Usb,
   LockKeyhole,
+  AppWindowMac,
+  MousePointer2,
+  MousePointerClick,
 } from "lucide-react";
-import type { Action, ActionType, Check, CompareOp, Step, Task, Trigger, TriggerType } from "./types";
+import type { Action, ActionType, Check, CompareOp, ControlTarget, Step, Task, Trigger, TriggerType, WindowTarget } from "./types";
 import { formatTime, localNow } from "./format";
 import { SYSTEM_OPS, describeSystemOp } from "./systemActions";
 
@@ -55,7 +58,7 @@ export interface ActionMeta {
   label: string;
   hint: string;
   icon: LucideIcon;
-  group: "Apps & web" | "Run code" | "Files" | "Feedback" | "Logic" | "Flow & system";
+  group: "Apps & web" | "Control other apps" | "Run code" | "Files" | "Feedback" | "Logic" | "Flow & system";
   risk: Risk;
   make: () => Action;
 }
@@ -242,6 +245,38 @@ export const ACTIONS: Record<ActionType, ActionMeta> = {
     risk: "changes",
     make: () => ({ type: "unzip", archive: "", destination: "", overwrite: false }),
   },
+  showApp: {
+    label: "Show an app",
+    hint: "From the taskbar, the tray, or start it",
+    icon: AppWindowMac,
+    group: "Control other apps",
+    risk: "changes",
+    make: () => ({ type: "showApp", window: { process: "", title: "" }, launch: "" }),
+  },
+  useControl: {
+    label: "Use a button or field",
+    hint: "Press, read or fill in something in an app",
+    icon: MousePointerClick,
+    group: "Control other apps",
+    risk: "disruptive",
+    make: () => ({ type: "useControl", window: { process: "", title: "" }, control: { id: "", name: "", kind: "" }, op: "click", text: "", timeoutSecs: 10 }),
+  },
+  mouse: {
+    label: "Move or click the mouse",
+    hint: "At a point on the screen or in a window",
+    icon: MousePointer2,
+    group: "Control other apps",
+    risk: "disruptive",
+    make: () => ({ type: "mouse", op: "click", x: 0, y: 0, window: { process: "", title: "" } }),
+  },
+  keyboard: {
+    label: "Type or press keys",
+    hint: "Text or shortcuts like Ctrl+S",
+    icon: Keyboard,
+    group: "Control other apps",
+    risk: "disruptive",
+    make: () => ({ type: "keyboard", op: "press", value: "", window: { process: "", title: "" } }),
+  },
   service: {
     label: "Start or stop a service",
     hint: "Approved Windows services only",
@@ -252,7 +287,7 @@ export const ACTIONS: Record<ActionType, ActionMeta> = {
   },
 };
 
-export const ACTION_GROUPS = ["Logic", "Apps & web", "Run code", "Files", "Feedback", "Flow & system"] as const;
+export const ACTION_GROUPS = ["Logic", "Apps & web", "Control other apps", "Run code", "Files", "Feedback", "Flow & system"] as const;
 
 /** Actions that contain their own lists of steps. */
 export const BLOCK_TYPES: ActionType[] = ["if", "forEach"];
@@ -273,6 +308,31 @@ export function actionMeta(a: Action): { label: string; icon: LucideIcon; risk: 
   }
   const m = ACTIONS[a.type];
   return { label: m.label, icon: m.icon, risk: m.risk };
+}
+
+/** Kinds of controls the engine tells apart (KINDS in platform/ui_windows.rs). */
+export const CONTROL_KINDS: Record<string, string> = {
+  button: "Button",
+  checkbox: "Checkbox",
+  combobox: "Drop-down",
+  edit: "Text field",
+  image: "Image",
+  link: "Link",
+  listitem: "List item",
+  menuitem: "Menu item",
+  radio: "Radio button",
+  splitbutton: "Split button",
+  tab: "Tab",
+  text: "Text",
+  treeitem: "Tree item",
+};
+
+const windowText = (w: WindowTarget) => `${w.process || "…"}${w.title ? ` (window “${w.title}”)` : ""}`;
+
+function controlText(c: ControlTarget): string {
+  const kind = (CONTROL_KINDS[c.kind] ?? "item").toLowerCase();
+  if (!c.name && !c.id) return `${kind} …`;
+  return `${kind}${c.name ? ` “${c.name}”` : ""}${c.id ? ` [${c.id}]` : ""}`;
 }
 
 const shellName = { powerShell: "PowerShell", cmd: "Command Prompt", sh: "sh", bash: "bash" } as const;
@@ -332,6 +392,18 @@ export function describeAction(a: Action, tasks?: Task[]): string {
       return `Zip ${a.source || "…"} into ${a.destination || "…"}`;
     case "unzip":
       return `Unzip ${a.archive || "…"} into ${a.destination || "…"}`;
+    case "showApp":
+      return `Show ${windowText(a.window)}${a.launch ? `, or start ${a.launch}` : ""}`;
+    case "useControl": {
+      const where = `${controlText(a.control)} in ${windowText(a.window)}`;
+      return { click: `Press ${where}`, read: `Read ${where}`, setText: `Enter “${a.text}” into ${where}` }[a.op];
+    }
+    case "mouse": {
+      const verb = { move: "Move the mouse to", click: "Click at", doubleClick: "Double-click at", rightClick: "Right-click at" }[a.op];
+      return `${verb} ${a.x}, ${a.y} ${a.window.process ? `in ${windowText(a.window)}` : "on the screen"}`;
+    }
+    case "keyboard":
+      return `${a.op === "type" ? `Type “${a.value || "…"}”` : `Press ${a.value || "…"}`} in ${a.window.process ? windowText(a.window) : "the window in front"}`;
   }
 }
 
@@ -508,6 +580,8 @@ export function describeCheck(c: Check & { negate?: boolean }): string {
         return "the previous step succeeded";
       case "compare":
         return `${c.left || "…"} ${COMPARE_TEXT[c.op]}${c.op === "isEmpty" || c.op === "isNotEmpty" ? "" : ` ${c.right}`}`;
+      case "controlExists":
+        return `the ${controlText(c.control)} is on screen in ${windowText(c.window)}`;
     }
   })();
   return c.negate ? `only if not: ${base}` : `only if ${base}`;

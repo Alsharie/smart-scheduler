@@ -22,6 +22,8 @@ Windows today; macOS and Linux are planned ([what's left](#porting-to-macos-and-
   questions to the user, and results passed from one step to the next.
 - **27 ready-made actions.** Lock, sleep, shut down with a countdown, set the volume, dark mode,
   empty the Recycle Bin, connect to Wi-Fi, take a screenshot. No scripting needed.
+- **Controls other apps.** Bring an app back from the taskbar or tray, press its buttons, read
+  its text, move the mouse, type. Point at the target on screen to choose it.
 - **Safe by default.** A task runs only once you've approved its exact steps. Every kind
   of action has its own permission. System folders are protected. One Emergency stop
   halts everything.
@@ -35,6 +37,7 @@ Windows today; macOS and Linux are planned ([what's left](#porting-to-macos-and-
 - [Triggers](#triggers)
 - [Steps, web requests and variables](#steps-web-requests-and-variables)
 - [Questions, branches and loops](#questions-branches-and-loops)
+- [Controlling other apps](#controlling-other-apps)
 - [Prebuilt actions](#prebuilt-actions)
 - [Quick launcher](#quick-launcher)
 - [Security model](#security-model)
@@ -166,7 +169,7 @@ Event triggers:
 Steps can open apps and URLs, close apps, run PowerShell / Command Prompt / bash
 commands and scripts, create, copy, move, rename, delete, zip and unzip files and folders,
 show notifications, play sounds, wait, send web requests, start or stop allowed services,
-run another task, and run any [prebuilt action](#prebuilt-actions). Each step can have a condition ("Only run this step
+[control other apps](#controlling-other-apps), run another task, and run any [prebuilt action](#prebuilt-actions). Each step can have a condition ("Only run this step
 if…"), retries, a timeout, and "continue on error".
 
 **Send a web request** calls any API or webhook (GET/POST/PUT/PATCH/DELETE/HEAD) with
@@ -218,6 +221,26 @@ similar environment variables.
   when complete, so a cancelled run never leaves half an archive. Unzip skips existing
   files unless Replace is on, and refuses entries that would escape the destination
   folder ("zip slip").
+
+## Controlling other apps
+
+- **Show an app** brings its window to the front if it's minimized or behind others. If it was
+  closed to the tray, its tray icon is clicked (Windows 11). If that doesn't work or the app
+  isn't running, it's started from the path you give.
+- **Use a button or field** presses, reads or fills in one control. It finds the control through
+  Windows accessibility (UI Automation), so it works wherever the window is and doesn't move the
+  mouse. If several controls match, the step fails instead of guessing.
+- **Move or click the mouse** works at a point on the screen, or in a window (which it brings
+  to the front first). It won't click if another app is covering the spot in that window.
+- **Type or press keys** sends text or shortcuts such as `Ctrl+A, Delete`. With an app chosen, it
+  stops if another window takes over.
+
+**Pick on screen** fills these in: point at something and press **Ctrl** (nothing is clicked).
+**Try it now** runs just that step. The condition *A button or text is on screen* checks a
+control without touching it.
+
+Example: the *Stop Time Doctor after work* template reads the timer twice and presses its
+start/stop button only if the timer is running.
 
 ## Prebuilt actions
 
@@ -327,6 +350,10 @@ as a new one.
 - "Connect to Wi-Fi" only works for networks this PC has joined before (saved profiles).
 - Closing an app gracefully (`taskkill` without `/F`) only works for programs with windows;
   console programs need **Force close**.
+- Controlling other apps needs the PC to be unlocked, and doesn't work on apps running as
+  administrator. Some apps (games, some remote desktops) don't expose their buttons; use the mouse and
+  keyboard steps for those. Opening an app by its tray icon needs Windows 11.
+- Typed text is saved in the task as plain text, so don't use it for passwords.
 - The installers aren't code-signed yet, so Windows SmartScreen warns on first install.
 
 ## Development
@@ -338,12 +365,13 @@ Requirements: Node.js 20.19 or newer, Rust (stable, MSVC toolchain) and the
 npm install
 npm run tauri dev              # the app with hot reload
 cargo test -p scheduler-core   # engine tests (real commands, files, schedules, triggers)
+cargo test -p scheduler-core --test desktop -- --ignored   # controls a real window; hands off the mouse for 10 s
 npm run release                # signed installers + update feed → release/v<version>/
 ```
 
 **UI preview in a browser.** While `npm run dev` runs, `http://localhost:1420` shows the
 UI with sample data (Tauri's IPC mock, `src/dev/mockBackend.ts`; never loaded in the app).
-Add `?window=launcher` or `?window=prompt-demo` to see the popup windows.
+Add `?window=launcher`, `?window=prompt-demo` or `?window=picker` to see the popup windows.
 
 **Screenshots** in `docs/screenshots/` come from that preview:
 
@@ -412,6 +440,7 @@ every installer is also an update package.
 │   monitors.rs   process start/stop, folder changes, CPU/RAM/disk/idle      │
 │   executor.rs   steps: conditions, permissions, retries, timeouts, logging │
 │   system_actions.rs  prebuilt actions (power, sound, display, network…)    │
+│   platform/ui_*.rs   other apps' windows, controls, mouse and keyboard     │
 │   platform/     OS integration layer (windows.rs today; unix.rs started)   │
 │   safety.rs     approval fingerprint, protected paths, input validation    │
 │   db.rs         SQLite (WAL): tasks, runs, run_logs, events, settings      │
@@ -435,6 +464,7 @@ covers opening and closing apps, shells, scripts and process control. What remai
 |---|---|---|
 | Service control | `launchctl` | `systemctl` (+ polkit for elevation) |
 | Prebuilt actions (`system_actions.rs`) | `pmset`, `osascript`, `defaults` | `loginctl`, `systemctl suspend`, `pactl`, `nmcli`, `gsettings` |
+| Controlling other apps (`platform/ui_unix.rs`) | Accessibility API, `CGEvent` | AT-SPI, XTest / `ydotool` |
 | Idle time | `IOHIDSystem` / `ioreg` | XScreenSaver / logind `IdleHint` |
 | Wi-Fi / internet / power | `networksetup`, `SCNetworkReachability`, `pmset -g batt` | `nmcli`, NetworkManager, UPower |
 | Drives | `/Volumes` (implemented) | `/media/$USER`, `/run/media/$USER` (implemented) |

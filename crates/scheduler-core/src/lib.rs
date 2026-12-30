@@ -8,6 +8,7 @@ pub mod db;
 pub mod engine;
 pub mod executor;
 pub mod host;
+pub mod keys;
 pub mod model;
 pub mod monitors;
 pub mod platform;

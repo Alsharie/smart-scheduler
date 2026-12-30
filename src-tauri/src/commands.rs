@@ -319,6 +319,13 @@ pub fn pending_prompts(state: State<AppState>) -> Vec<PromptRequest> {
     state.engine.pending_prompts()
 }
 
+/// Let the user point at something on the screen and describe it for a workflow step.
+/// Resolves to `null` when cancelled.
+#[tauri::command]
+pub async fn pick_target(app: AppHandle) -> Res<Option<PickedTarget>> {
+    tauri::async_runtime::spawn_blocking(move || crate::picker::run(&app)).await.map_err(err)?
+}
+
 #[tauri::command]
 pub fn hide_launcher(app: AppHandle) {
     use tauri::Manager;

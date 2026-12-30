@@ -1,0 +1,971 @@
+//! Driving other apps on Windows: finding and showing their windows (also from the
+//! tray), pressing and reading their controls through UI Automation, and sending
+//! mouse and keyboard input.
+//!
+//! Everything here blocks; call it from a blocking thread.
+
+use std::time::{Duration, Instant};
+
+use anyhow::{anyhow, bail, Context, Result};
+use tokio_util::sync::CancellationToken;
+use windows::core::{w, Interface, BOOL, BSTR, HSTRING, PWSTR};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, RECT};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTONULL};
+use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
+use windows::Win32::System::Registry::{
+    RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_DWORD,
+    RRF_RT_REG_SZ,
+};
+use windows::Win32::System::StationsAndDesktops::{
+    CloseDesktop, OpenInputDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_SWITCHDESKTOP,
+};
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::UI::Accessibility::*;
+use windows::Win32::UI::HiDpi::{
+    SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+use crate::executor::MAX_CONTROL_TEXT;
+use crate::model::{ControlOp, ControlTarget, KeyboardOp, MouseOp, PickedTarget, WindowTarget};
+
+const POLL: Duration = Duration::from_millis(200);
+/// How long an app gets to show its window after its tray icon is clicked / it's started.
+const TRAY_WAIT: Duration = Duration::from_secs(4);
+const LAUNCH_WAIT: Duration = Duration::from_secs(30);
+/// UI Automation calls to an app that hangs give up after this long.
+const UIA_TIMEOUT_MS: u32 = 5_000;
+const UIA_E_TIMEOUT: i32 = 0x8013_1505_u32 as i32;
+
+// ------------------------------------------------------------------ helpers
+
+/// Real pixels on every monitor while this is alive, whatever the host process uses.
+struct DpiScope(DPI_AWARENESS_CONTEXT);
+
+impl DpiScope {
+    fn new() -> Self {
+        // SAFETY: only changes how this thread's window calls report coordinates.
+        Self(unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) })
+    }
+}
+
+impl Drop for DpiScope {
+    fn drop(&mut self) {
+        if !self.0 .0.is_null() {
+            // SAFETY: restores the value returned by the matching call above.
+            unsafe { SetThreadDpiAwarenessContext(self.0) };
+        }
+    }
+}
+
+/// Wait, but notice a cancelled run. Errors when cancelled.
+fn pause(d: Duration, cancel: &CancellationToken) -> Result<()> {
+    let end = Instant::now() + d;
+    loop {
+        if cancel.is_cancelled() {
+            bail!("Cancelled");
+        }
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(());
+        }
+        std::thread::sleep(left.min(Duration::from_millis(50)));
+    }
+}
+
+/// Input can't reach apps while the lock screen or a UAC prompt is showing.
+fn ensure_desktop_available() -> Result<()> {
+    // SAFETY: opens and closes a handle; no pointers involved.
+    unsafe {
+        match OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_SWITCHDESKTOP) {
+            Ok(d) => {
+                let _ = CloseDesktop(d);
+                Ok(())
+            }
+            Err(_) => bail!("The PC is locked (or showing an administrator prompt), so other apps can't be controlled"),
+        }
+    }
+}
+
+/// `C:\…\app.exe` → `app.exe`, lower case.
+fn process_name(pid: u32) -> Option<String> {
+    // SAFETY: the buffer outlives the call and `len` holds its size; the handle is closed.
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len);
+        let _ = CloseHandle(h);
+        ok.ok()?;
+        let path = String::from_utf16_lossy(&buf[..len as usize]);
+        path.rsplit('\\').next().map(str::to_lowercase)
+    }
+}
+
+/// Windows ignores input sent to apps running as administrator unless we are too.
+fn is_out_of_reach(pid: u32) -> bool {
+    unsafe fn elevated(process: HANDLE) -> Option<bool> {
+        let mut token = HANDLE::default();
+        OpenProcessToken(process, TOKEN_QUERY, &mut token).ok()?;
+        let mut info = TOKEN_ELEVATION::default();
+        let mut len = 0;
+        let size = std::mem::size_of::<TOKEN_ELEVATION>() as u32;
+        let ok = GetTokenInformation(token, TokenElevation, Some(&mut info as *mut _ as *mut _), size, &mut len);
+        let _ = CloseHandle(token);
+        ok.ok().map(|_| info.TokenIsElevated != 0)
+    }
+    // SAFETY: handles are checked and closed; the output struct matches the requested class.
+    unsafe {
+        if elevated(GetCurrentProcess()).unwrap_or(false) {
+            return false;
+        }
+        let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return true };
+        // Reading an administrator app's token is itself denied.
+        let r = elevated(h).unwrap_or(true);
+        let _ = CloseHandle(h);
+        r
+    }
+}
+
+fn ensure_reachable(w: &Win) -> Result<()> {
+    if is_out_of_reach(w.pid) {
+        bail!("{} runs as administrator, so Windows doesn't let Smart Scheduler control it", w.process);
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------------ windows
+
+#[derive(Debug, Clone)]
+struct Win {
+    hwnd: HWND,
+    pid: u32,
+    process: String,
+    title: String,
+    visible: bool,
+    /// A normal app window, i.e. one that belongs on the taskbar.
+    main: bool,
+}
+
+fn window_title(hwnd: HWND) -> String {
+    let mut buf = [0u16; 512];
+    // SAFETY: the slice carries its own length.
+    let n = unsafe { GetWindowTextW(hwnd, &mut buf) };
+    String::from_utf16_lossy(&buf[..n.max(0) as usize])
+}
+
+fn window_pid(hwnd: HWND) -> u32 {
+    let mut pid = 0;
+    // SAFETY: `pid` is a valid out pointer.
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    pid
+}
+
+fn window_rect(hwnd: HWND) -> Option<RECT> {
+    let mut r = RECT::default();
+    // SAFETY: `r` is a valid out pointer.
+    unsafe { GetWindowRect(hwnd, &mut r).ok()? };
+    Some(r)
+}
+
+fn is_cloaked(hwnd: HWND) -> bool {
+    let mut v = 0u32;
+    // SAFETY: DWMWA_CLOAKED writes a DWORD.
+    unsafe { DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut v as *mut _ as *mut _, 4).is_ok() && v != 0 }
+}
+
+/// Top-level windows of a process, front to back, including hidden ones.
+fn windows_of(process: &str) -> Vec<Win> {
+    unsafe extern "system" fn collect(hwnd: HWND, out: LPARAM) -> BOOL {
+        // SAFETY: `out` is the Vec passed to EnumWindows below, which is synchronous.
+        let out = unsafe { &mut *(out.0 as *mut Vec<HWND>) };
+        out.push(hwnd);
+        true.into()
+    }
+    let mut handles: Vec<HWND> = Vec::new();
+    // SAFETY: the callback only runs during this call.
+    unsafe {
+        let _ = EnumWindows(Some(collect), LPARAM(&mut handles as *mut _ as isize));
+    }
+    let wanted = super::processes::normalize(process);
+    let mut names: std::collections::HashMap<u32, Option<String>> = Default::default();
+    handles
+        .into_iter()
+        .filter_map(|hwnd| {
+            let pid = window_pid(hwnd);
+            let name = names.entry(pid).or_insert_with(|| process_name(pid)).clone()?;
+            if name != wanted {
+                return None;
+            }
+            let title = window_title(hwnd);
+            // SAFETY: plain queries on a window handle; stale handles just return 0.
+            let (visible, tool, owned) = unsafe {
+                (
+                    IsWindowVisible(hwnd).as_bool(),
+                    GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0,
+                    GetWindow(hwnd, GW_OWNER).is_ok_and(|o| !o.is_invalid()),
+                )
+            };
+            let main = visible && !tool && !owned && !title.is_empty();
+            Some(Win { hwnd, pid, process: name, title, visible, main })
+        })
+        .collect()
+}
+
+fn title_matches(w: &Win, target: &WindowTarget) -> bool {
+    let t = target.title.trim().to_lowercase();
+    t.is_empty() || w.title.to_lowercase().contains(&t)
+}
+
+/// The window a person would call "the app": on the taskbar, matching the title.
+fn main_window(target: &WindowTarget) -> Option<Win> {
+    let mut all: Vec<Win> =
+        windows_of(&target.process).into_iter().filter(|w| w.main && title_matches(w, target)).collect();
+    // Windows of suspended Store apps and other virtual desktops come last. Stable sort keeps z-order.
+    all.sort_by_key(|w| is_cloaked(w.hwnd));
+    all.into_iter().next()
+}
+
+fn is_in_front(w: &Win) -> bool {
+    // SAFETY: no arguments. A dialog of the same app also counts.
+    window_pid(unsafe { GetForegroundWindow() }) == w.pid
+}
+
+/// Restore a window and bring it to the front. Returns whether Windows allowed it.
+fn activate(w: &Win, cancel: &CancellationToken) -> Result<bool> {
+    // SAFETY: window calls on a handle we just enumerated; `none` is a valid INPUT.
+    unsafe {
+        if IsIconic(w.hwnd).as_bool() {
+            let _ = ShowWindowAsync(w.hwnd, SW_RESTORE);
+            pause(Duration::from_millis(250), cancel)?;
+        }
+        for _ in 0..5 {
+            if is_in_front(w) {
+                return Ok(true);
+            }
+            // Windows only lets the process that produced the last input change the front
+            // window. An empty mouse event satisfies that without doing anything.
+            let none = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
+            SendInput(&[none], std::mem::size_of::<INPUT>() as i32);
+            let _ = SetForegroundWindow(w.hwnd);
+            pause(POLL, cancel)?;
+        }
+    }
+    Ok(is_in_front(w))
+}
+
+fn wait_for_window(target: &WindowTarget, limit: Duration, cancel: &CancellationToken) -> Result<Option<Win>> {
+    let end = Instant::now() + limit;
+    loop {
+        if let Some(w) = main_window(target) {
+            return Ok(Some(w));
+        }
+        if Instant::now() >= end {
+            return Ok(None);
+        }
+        pause(POLL, cancel)?;
+    }
+}
+
+/// Bring an app to the front: its window, else its tray icon, else start it.
+pub fn show_app(target: &WindowTarget, launch: &str, cancel: &CancellationToken) -> Result<String> {
+    ensure_desktop_available()?;
+    let _dpi = DpiScope::new();
+    let finish = |w: Win, how: &str| -> Result<String> {
+        if !activate(&w, cancel)? {
+            bail!("Found \"{}\", but Windows didn't let it come to the front", w.title);
+        }
+        Ok(format!("{how} \"{}\"", w.title))
+    };
+
+    if let Some(w) = main_window(target) {
+        return finish(w, "Brought to the front:");
+    }
+    let running = super::processes::is_running(&target.process);
+    let mut tray_note = String::new();
+    if running {
+        match click_tray_icon(target, cancel) {
+            Ok(()) => {
+                if let Some(w) = wait_for_window(target, TRAY_WAIT, cancel)? {
+                    return finish(w, "Opened from the tray:");
+                }
+                tray_note = " Clicking its tray icon didn't open a window.".into();
+            }
+            Err(_) if cancel.is_cancelled() => bail!("Cancelled"),
+            Err(e) => tray_note = format!(" {e}."),
+        }
+    }
+    if launch.trim().is_empty() {
+        if running {
+            bail!(
+                "{} is running, but no matching window is open.{tray_note} Fill in \"Start it from\" to open it that way",
+                target.describe()
+            );
+        }
+        bail!("{} isn't running. Fill in \"Start it from\" to start it", target.process);
+    }
+    super::open_app(launch, "", "")?;
+    match wait_for_window(target, LAUNCH_WAIT, cancel)? {
+        Some(w) => finish(w, "Started"),
+        None => bail!("Started {launch}, but no window of {} appeared", target.describe()),
+    }
+}
+
+// ------------------------------------------------------------------ UI Automation
+
+fn automation() -> Result<IUIAutomation> {
+    // SAFETY: COM is initialised on this thread first; the interface is released on drop.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let uia: IUIAutomation =
+            CoCreateInstance(&CUIAutomation8, None, CLSCTX_ALL).context("starting Windows UI Automation")?;
+        if let Ok(v2) = uia.cast::<IUIAutomation2>() {
+            let _ = v2.SetConnectionTimeout(UIA_TIMEOUT_MS);
+            let _ = v2.SetTransactionTimeout(UIA_TIMEOUT_MS);
+        }
+        Ok(uia)
+    }
+}
+
+const KINDS: &[(&str, UIA_CONTROLTYPE_ID)] = &[
+    ("button", UIA_ButtonControlTypeId),
+    ("checkbox", UIA_CheckBoxControlTypeId),
+    ("combobox", UIA_ComboBoxControlTypeId),
+    ("edit", UIA_EditControlTypeId),
+    ("link", UIA_HyperlinkControlTypeId),
+    ("image", UIA_ImageControlTypeId),
+    ("listitem", UIA_ListItemControlTypeId),
+    ("menuitem", UIA_MenuItemControlTypeId),
+    ("radio", UIA_RadioButtonControlTypeId),
+    ("splitbutton", UIA_SplitButtonControlTypeId),
+    ("tab", UIA_TabItemControlTypeId),
+    ("text", UIA_TextControlTypeId),
+    ("treeitem", UIA_TreeItemControlTypeId),
+];
+
+/// Kinds that react to a click; a label or picture inside one stands for it.
+const CLICKABLE: &[&str] =
+    &["button", "checkbox", "combobox", "link", "listitem", "menuitem", "radio", "splitbutton", "tab", "treeitem"];
+
+fn kind_of(e: &IUIAutomationElement) -> &'static str {
+    // SAFETY: property read on a live COM interface (as in the helpers below).
+    let id = unsafe { e.CurrentControlType() }.unwrap_or_default();
+    KINDS.iter().find(|(_, k)| *k == id).map_or("", |(n, _)| n)
+}
+
+fn name_of(e: &IUIAutomationElement) -> String {
+    unsafe { e.CurrentName() }.map(|s| s.to_string().trim().to_string()).unwrap_or_default()
+}
+
+fn id_of(e: &IUIAutomationElement) -> String {
+    unsafe { e.CurrentAutomationId() }.map(|s| s.to_string()).unwrap_or_default()
+}
+
+fn descendants(
+    uia: &IUIAutomation,
+    root: &IUIAutomationElement,
+    property: UIA_PROPERTY_ID,
+    value: &str,
+) -> windows::core::Result<Vec<IUIAutomationElement>> {
+    // SAFETY: COM calls with owned arguments.
+    unsafe {
+        let cond = uia.CreatePropertyConditionEx(property, &VARIANT::from(value), PropertyConditionFlags_IgnoreCase)?;
+        let found = root.FindAll(TreeScope_Descendants, &cond)?;
+        (0..found.Length()?).map(|i| found.GetElement(i)).collect()
+    }
+}
+
+/// Every control in the app's visible windows that matches.
+fn find_controls(
+    uia: &IUIAutomation,
+    windows: &[Win],
+    c: &ControlTarget,
+) -> windows::core::Result<Vec<(Win, IUIAutomationElement)>> {
+    let (id, name, kind) = (c.id.trim(), c.name.trim(), c.kind.trim());
+    let (property, value) = if id.is_empty() { (UIA_NamePropertyId, name) } else { (UIA_AutomationIdPropertyId, id) };
+    let mut out: Vec<(Win, IUIAutomationElement)> = Vec::new();
+    for w in windows {
+        // A window may close while we look; the others still count.
+        // SAFETY: a stale handle returns an error.
+        let Ok(root) = (unsafe { uia.ElementFromHandle(w.hwnd) }) else { continue };
+        let Ok(found) = descendants(uia, &root, property, value) else { continue };
+        for e in found {
+            let matches = (kind.is_empty() || kind_of(&e).eq_ignore_ascii_case(kind))
+                && (name.is_empty() || name_of(&e).to_lowercase() == name.to_lowercase());
+            // Dialogs are listed both on their own and under their owner window.
+            // SAFETY: both elements are live.
+            let seen =
+                || out.iter().any(|(_, o)| unsafe { uia.CompareElements(o, &e) }.is_ok_and(|same| same.as_bool()));
+            if matches && !seen() {
+                out.push((w.clone(), e));
+            }
+        }
+    }
+    let on_screen = |e: &IUIAutomationElement| !unsafe { e.CurrentIsOffscreen() }.is_ok_and(|o| o.as_bool());
+    if out.iter().any(|(_, e)| on_screen(e)) {
+        out.retain(|(_, e)| on_screen(e));
+    }
+    Ok(out)
+}
+
+fn visible_windows(target: &WindowTarget) -> Vec<Win> {
+    windows_of(&target.process).into_iter().filter(|w| w.visible && title_matches(w, target)).collect()
+}
+
+/// Whether at least one matching control is on screen right now.
+pub fn control_exists(target: &WindowTarget, control: &ControlTarget) -> Result<bool> {
+    let uia = automation()?;
+    Ok(!find_controls(&uia, &visible_windows(target), control)?.is_empty())
+}
+
+/// Press, read or fill in a control. Returns (message, the control's text for `Read`).
+pub fn use_control(
+    target: &WindowTarget,
+    control: &ControlTarget,
+    op: ControlOp,
+    text: &str,
+    timeout: Duration,
+    cancel: &CancellationToken,
+) -> Result<(String, Option<String>)> {
+    let _dpi = DpiScope::new();
+    let uia = automation()?;
+    let what = control.describe();
+    let end = Instant::now() + timeout;
+    let (win, element) = loop {
+        let windows = visible_windows(target);
+        let mut found = find_controls(&uia, &windows, control)?;
+        let problem = match found.len() {
+            1 => {
+                let (w, e) = found.remove(0);
+                // SAFETY: property read on a live element.
+                if op == ControlOp::Read || unsafe { e.CurrentIsEnabled() }.is_ok_and(|b| b.as_bool()) {
+                    break (w, e);
+                }
+                format!("The {what} is greyed out")
+            }
+            0 if windows.is_empty() => {
+                if super::processes::is_running(&target.process) {
+                    format!("{} has no open window. Add a \"Show an app\" step before this one", target.describe())
+                } else {
+                    format!("{} isn't running. Add a \"Show an app\" step before this one", target.process)
+                }
+            }
+            0 => {
+                ensure_reachable(&windows[0])?;
+                format!("Couldn't find the {what} in {}", target.describe())
+            }
+            // Never guess which one was meant.
+            n => format!("{n} controls match {what} in {}. Pick it again or add its text or kind", target.describe()),
+        };
+        if Instant::now() >= end {
+            bail!("{problem}");
+        }
+        pause(POLL, cancel)?;
+    };
+    if cancel.is_cancelled() {
+        bail!("Cancelled");
+    }
+    match op {
+        ControlOp::Click => {
+            press(&win, &element, cancel).with_context(|| format!("pressing the {what}"))?;
+            Ok((format!("Pressed the {what}"), None))
+        }
+        ControlOp::Read => {
+            let value: String = read(&element).chars().take(MAX_CONTROL_TEXT).collect();
+            Ok((format!("Read the {what}: \"{value}\""), Some(value)))
+        }
+        ControlOp::SetText => {
+            // SAFETY: pattern calls on a live element.
+            unsafe {
+                let v: IUIAutomationValuePattern = element.GetCurrentPatternAs(UIA_ValuePatternId).map_err(|_| {
+                    anyhow!("The {what} can't be filled in directly. Press it, then use \"Type or press keys\"")
+                })?;
+                if v.CurrentIsReadOnly().is_ok_and(|b| b.as_bool()) {
+                    bail!("The {what} is read-only");
+                }
+                v.SetValue(&BSTR::from(text)).with_context(|| format!("filling in the {what}"))?;
+            }
+            Ok((format!("Filled in the {what}"), None))
+        }
+    }
+}
+
+/// Activate a control the way its app intends, or with a real click if it offers no way.
+fn press(win: &Win, e: &IUIAutomationElement, cancel: &CancellationToken) -> Result<()> {
+    // SAFETY: pattern calls on a live element.
+    let direct = unsafe {
+        if let Ok(p) = e.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) {
+            Some(p.Invoke())
+        } else if let Ok(p) = e.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) {
+            Some(p.Toggle())
+        } else if let Ok(p) = e.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId) {
+            Some(p.Select())
+        } else if let Ok(p) = e.GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId) {
+            let open = p.CurrentExpandCollapseState().is_ok_and(|s| s == ExpandCollapseState_Expanded);
+            Some(if open { p.Collapse() } else { p.Expand() })
+        } else {
+            None
+        }
+    };
+    match direct {
+        Some(Ok(())) => return Ok(()),
+        // The app is busy handling the press, typically because it opened a dialog.
+        Some(Err(err)) if err.code().0 == UIA_E_TIMEOUT => return Ok(()),
+        // Don't click as well: the press may have gone through.
+        Some(Err(err)) => return Err(err.into()),
+        None => {}
+    }
+    ensure_desktop_available()?;
+    ensure_reachable(win)?;
+    if !activate(win, cancel)? {
+        bail!("Windows didn't let {} come to the front", win.process);
+    }
+    let mut p = POINT::default();
+    // SAFETY: `p` is a valid out pointer.
+    let has_point = unsafe { e.GetClickablePoint(&mut p) }.is_ok_and(|b| b.as_bool());
+    if !has_point {
+        let r = unsafe { e.CurrentBoundingRectangle()? };
+        if r.right <= r.left || r.bottom <= r.top {
+            bail!("It isn't visible on the screen");
+        }
+        p = POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 };
+    }
+    click_at(p, MouseOp::Click, Some(win), cancel)
+}
+
+fn read(e: &IUIAutomationElement) -> String {
+    // SAFETY: pattern calls on a live element.
+    unsafe {
+        if let Ok(p) = e.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) {
+            if let Ok(s) = p.CurrentToggleState() {
+                return if s == ToggleState_On { "on" } else { "off" }.into();
+            }
+        }
+        if let Ok(p) = e.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) {
+            if let Ok(v) = p.CurrentValue() {
+                if !v.is_empty() {
+                    return v.to_string();
+                }
+            }
+        }
+    }
+    name_of(e)
+}
+
+// ------------------------------------------------------------------ tray (Windows 11)
+
+/// What Windows remembers about a program's tray icons.
+#[derive(Debug, Default)]
+struct IconMemory {
+    tooltips: Vec<String>,
+    /// Kept next to the clock rather than in the hidden icons.
+    pinned: bool,
+}
+
+fn icon_memory(process: &str) -> IconMemory {
+    fn text(key: HKEY, sub: &HSTRING, value: windows::core::PCWSTR) -> Option<String> {
+        let mut buf = [0u16; 1024];
+        let mut size = std::mem::size_of_val(&buf) as u32;
+        // SAFETY: `size` is the buffer's size in bytes; RRF_RT_REG_SZ guarantees a NUL.
+        let r = unsafe {
+            RegGetValueW(key, sub, value, RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut size))
+        };
+        r.is_ok().then(|| String::from_utf16_lossy(&buf[..(size as usize / 2).saturating_sub(1)]))
+    }
+    fn flag(key: HKEY, sub: &HSTRING, value: windows::core::PCWSTR) -> bool {
+        let mut v = 0u32;
+        let mut size = 4;
+        // SAFETY: RRF_RT_REG_DWORD writes exactly four bytes.
+        let r = unsafe {
+            RegGetValueW(key, sub, value, RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as *mut _), Some(&mut size))
+        };
+        r.is_ok() && v != 0
+    }
+    let wanted = super::processes::normalize(process);
+    let mut out = IconMemory::default();
+    // SAFETY: the key is closed below and the name buffer outlives each call.
+    unsafe {
+        let mut key = HKEY::default();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, w!("Control Panel\\NotifyIconSettings"), None, KEY_READ, &mut key).is_err()
+        {
+            return out;
+        }
+        for i in 0.. {
+            let mut name = [0u16; 256];
+            let mut len = name.len() as u32;
+            if RegEnumKeyExW(key, i, Some(PWSTR(name.as_mut_ptr())), &mut len, None, None, None, None).is_err() {
+                break;
+            }
+            let sub = HSTRING::from_wide(&name[..len as usize]);
+            let exe = text(key, &sub, w!("ExecutablePath")).unwrap_or_default().to_lowercase();
+            if exe.rsplit('\\').next() == Some(wanted.as_str()) {
+                out.tooltips.extend(text(key, &sub, w!("InitialTooltip")).filter(|t| !t.trim().is_empty()));
+                out.pinned |= flag(key, &sub, w!("IsPromoted"));
+            }
+        }
+        let _ = RegCloseKey(key);
+    }
+    out
+}
+
+/// Whether a tray icon's tooltip belongs to an app known by any of `hints`.
+fn tooltip_matches(tooltip: &str, hints: &[String]) -> bool {
+    // Tooltips often continue with a changing status, so compare the first line loosely.
+    let first = |s: &str| s.lines().next().unwrap_or("").trim().to_lowercase();
+    let tip = first(tooltip);
+    tip.chars().count() >= 3
+        && hints.iter().map(|h| first(h)).any(|h| h.chars().count() >= 3 && (tip.contains(&h) || h.contains(&tip)))
+}
+
+/// Click an app's tray icon, opening the "hidden icons" flyout if it's in there.
+fn click_tray_icon(target: &WindowTarget, cancel: &CancellationToken) -> Result<()> {
+    let uia = automation()?;
+    let memory = icon_memory(&target.process);
+    let nameless = memory.tooltips.is_empty();
+    let mut hints = memory.tooltips;
+    // The titles of the app's hidden windows usually resemble its tooltip.
+    hints.extend(windows_of(&target.process).into_iter().filter(|w| w.title.contains(' ')).map(|w| w.title));
+    hints.push(target.title.clone());
+    hints.push(target.process.trim().to_lowercase().trim_end_matches(".exe").to_string());
+
+    // SAFETY: COM and window calls with owned or static arguments.
+    unsafe {
+        let click_in = |class: windows::core::PCWSTR, pinned: bool| -> Result<bool> {
+            let Ok(bar) = FindWindowW(class, None) else { return Ok(false) };
+            let root = uia.ElementFromHandle(bar)?;
+            let icons = descendants(&uia, &root, UIA_AutomationIdPropertyId, "NotifyItemIcon")?;
+            let pick = |test: &dyn Fn(&str) -> bool| -> Vec<&IUIAutomationElement> {
+                icons.iter().filter(|i| test(&name_of(i))).collect()
+            };
+            let mut hits = pick(&|name| tooltip_matches(name, &hints));
+            if hits.is_empty() && nameless && memory.pinned == pinned {
+                // Some apps never set a tooltip (Time Doctor). A lone unnamed icon in the
+                // part of the tray where this app's icon lives has to be it.
+                hits = pick(&|name| name.is_empty());
+                if hits.len() > 1 {
+                    hits.clear();
+                }
+            }
+            let Some(icon) = hits.first() else { return Ok(false) };
+            if hits.len() > 1 {
+                bail!("More than one tray icon looks like it belongs to {}", target.process);
+            }
+            icon.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)?.Invoke()?;
+            Ok(true)
+        };
+        if click_in(w!("Shell_TrayWnd"), true)? {
+            return Ok(());
+        }
+        let flyout = w!("TopLevelWindowForOverflowXamlIsland");
+        let bar = FindWindowW(w!("Shell_TrayWnd"), None).context("finding the taskbar")?;
+        let root = uia.ElementFromHandle(bar)?;
+        // The arrow has no id of its own: it's the first plain system button in the tray.
+        let arrow = descendants(&uia, &root, UIA_AutomationIdPropertyId, "SystemTrayIcon")?
+            .into_iter()
+            .find(|e| e.CurrentClassName().is_ok_and(|c| c == "SystemTray.NormalButton"));
+        if let Some(arrow) = arrow {
+            let arrow: IUIAutomationInvokePattern = arrow.GetCurrentPatternAs(UIA_InvokePatternId)?;
+            let is_open = || FindWindowW(flyout, None).is_ok_and(|f| IsWindowVisible(f).as_bool());
+            if !is_open() {
+                arrow.Invoke()?;
+            }
+            for _ in 0..10 {
+                pause(POLL, cancel)?;
+                if is_open() && click_in(flyout, false)? {
+                    return Ok(());
+                }
+            }
+            if is_open() {
+                let _ = arrow.Invoke();
+            }
+        }
+    }
+    bail!("Its tray icon wasn't found")
+}
+
+// ------------------------------------------------------------------ mouse and keyboard
+
+fn send(inputs: &[INPUT]) -> Result<()> {
+    // SAFETY: the slice holds initialised INPUT values of the size passed.
+    let sent = unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) };
+    if sent as usize != inputs.len() {
+        bail!("Windows blocked the input. Another app may be running as administrator");
+    }
+    Ok(())
+}
+
+/// The top-level window at a point on the screen.
+fn root_window_at(p: POINT) -> HWND {
+    // SAFETY: no pointers; a null result is handled by the callers' lookups.
+    unsafe { GetAncestor(WindowFromPoint(p), GA_ROOT) }
+}
+
+/// Move to a screen position and click. With `expected`, refuses to click another app
+/// that happens to cover the spot.
+fn click_at(p: POINT, op: MouseOp, expected: Option<&Win>, cancel: &CancellationToken) -> Result<()> {
+    // SAFETY: no pointers involved.
+    unsafe {
+        if MonitorFromPoint(p, MONITOR_DEFAULTTONULL).is_invalid() {
+            bail!("Position {}, {} is outside the screen", p.x, p.y);
+        }
+    }
+    if op != MouseOp::Move {
+        let pid = window_pid(root_window_at(p));
+        let process = process_name(pid).unwrap_or_else(|| "Another app".into());
+        if let Some(w) = expected.filter(|w| w.pid != pid) {
+            bail!("{process} is covering that spot in {}, so nothing was clicked", w.process);
+        }
+        if is_out_of_reach(pid) {
+            bail!("{process} runs as administrator, so Windows doesn't let Smart Scheduler click it");
+        }
+    }
+    // SAFETY: no pointers involved.
+    unsafe { SetCursorPos(p.x, p.y).context("moving the mouse")? };
+    if op == MouseOp::Move {
+        return Ok(());
+    }
+    // Let the app notice the pointer first, as menus and web pages expect.
+    pause(Duration::from_millis(80), cancel)?;
+    // With swapped buttons, the "main" button is the right one.
+    let swapped = unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0;
+    let (down, up) = if (op == MouseOp::RightClick) != swapped {
+        (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP)
+    } else {
+        (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)
+    };
+    let event = |flags| INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: flags, ..Default::default() } },
+    };
+    for _ in 0..if op == MouseOp::DoubleClick { 2 } else { 1 } {
+        send(&[event(down), event(up)])?;
+    }
+    Ok(())
+}
+
+/// The target app's window, brought to the front so it can receive input.
+fn front_window(target: &WindowTarget, cancel: &CancellationToken) -> Result<Win> {
+    let Some(w) = main_window(target) else {
+        bail!("{} has no open window. Add a \"Show an app\" step before this one", target.describe());
+    };
+    ensure_reachable(&w)?;
+    if !activate(&w, cancel)? {
+        bail!("Windows didn't let {} come to the front, so no input was sent", w.process);
+    }
+    Ok(w)
+}
+
+pub fn mouse(op: MouseOp, x: i32, y: i32, target: &WindowTarget, cancel: &CancellationToken) -> Result<String> {
+    ensure_desktop_available()?;
+    let _dpi = DpiScope::new();
+    let verb = match op {
+        MouseOp::Move => "Moved the mouse to",
+        MouseOp::Click => "Clicked at",
+        MouseOp::DoubleClick => "Double-clicked at",
+        MouseOp::RightClick => "Right-clicked at",
+    };
+    if target.is_empty() {
+        click_at(POINT { x, y }, op, None, cancel)?;
+        return Ok(format!("{verb} {x}, {y}"));
+    }
+    let w = front_window(target, cancel)?;
+    let r = window_rect(w.hwnd).ok_or_else(|| anyhow!("{} closed its window", w.process))?;
+    let p = POINT { x: r.left + x, y: r.top + y };
+    if p.x < r.left || p.x >= r.right || p.y < r.top || p.y >= r.bottom {
+        bail!("Position {x}, {y} is outside the window, which is {} × {}", r.right - r.left, r.bottom - r.top);
+    }
+    click_at(p, op, Some(&w), cancel)?;
+    Ok(format!("{verb} {x}, {y} in \"{}\"", w.title))
+}
+
+fn key_event(vk: u16, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk), wScan: scan, dwFlags: flags, ..Default::default() },
+        },
+    }
+}
+
+fn chord_events(chord: &[u16]) -> Vec<INPUT> {
+    let event = |vk: u16, up: bool| {
+        let mut flags = KEYBD_EVENT_FLAGS(0);
+        if crate::keys::is_extended(vk) {
+            flags |= KEYEVENTF_EXTENDEDKEY;
+        }
+        if up {
+            flags |= KEYEVENTF_KEYUP;
+        }
+        // Some apps read the scan code instead of the key.
+        // SAFETY: no pointers involved.
+        let scan = unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) } as u16;
+        key_event(vk, scan, flags)
+    };
+    let down = chord.iter().map(|&k| event(k, false));
+    let up = chord.iter().rev().map(|&k| event(k, true));
+    down.chain(up).collect()
+}
+
+pub fn keyboard(op: KeyboardOp, value: &str, target: &WindowTarget, cancel: &CancellationToken) -> Result<String> {
+    ensure_desktop_available()?;
+    let win = if target.is_empty() { None } else { Some(front_window(target, cancel)?) };
+    // Text must never end up in another app because a window popped up midway.
+    let check = || -> Result<()> {
+        match &win {
+            Some(w) if !is_in_front(w) => bail!("Another window took over, so typing into {} stopped", w.process),
+            _ => Ok(()),
+        }
+    };
+    let place = win.as_ref().map(|w| format!(" in \"{}\"", w.title)).unwrap_or_default();
+    match op {
+        KeyboardOp::Press => {
+            for chord in crate::keys::parse(value).map_err(|e| anyhow!(e))? {
+                check()?;
+                send(&chord_events(&chord))?;
+                pause(Duration::from_millis(60), cancel)?;
+            }
+            Ok(format!("Pressed {value}{place}"))
+        }
+        KeyboardOp::Type => {
+            let text = value.replace("\r\n", "\n");
+            let chars: Vec<char> = text.chars().collect();
+            for chunk in chars.chunks(16) {
+                check()?;
+                let mut events = Vec::with_capacity(chunk.len() * 2);
+                for c in chunk {
+                    match c {
+                        '\n' => events.extend(chord_events(&[VK_RETURN.0])),
+                        '\t' => events.extend(chord_events(&[VK_TAB.0])),
+                        c => {
+                            for unit in c.encode_utf16(&mut [0; 2]) {
+                                events.push(key_event(0, *unit, KEYEVENTF_UNICODE));
+                                events.push(key_event(0, *unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
+                            }
+                        }
+                    }
+                }
+                send(&events)?;
+                pause(Duration::from_millis(15), cancel)?;
+            }
+            // The text itself stays out of the log.
+            Ok(format!("Typed {} characters{place}", chars.len()))
+        }
+    }
+}
+
+// ------------------------------------------------------------------ picking a target
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickKey {
+    Choose,
+    Cancel,
+}
+
+/// Ctrl chooses what's under the pointer and Esc cancels. Neither clicks anything.
+pub fn pick_key() -> Option<PickKey> {
+    // SAFETY: no pointers involved. The high bit means "held down now".
+    let held = |k: VIRTUAL_KEY| unsafe { GetAsyncKeyState(k.0 as i32) } < 0;
+    if held(VK_ESCAPE) {
+        Some(PickKey::Cancel)
+    } else if held(VK_CONTROL) {
+        Some(PickKey::Choose)
+    } else {
+        None
+    }
+}
+
+/// Describe what's under the pointer. `None` over Smart Scheduler itself. With
+/// `verify`, also works out the smallest description that finds it again (slower).
+pub fn target_at_cursor(verify: bool) -> Result<Option<PickedTarget>> {
+    let _dpi = DpiScope::new();
+    let mut p = POINT::default();
+    // SAFETY: `p` is a valid out pointer.
+    unsafe { GetCursorPos(&mut p).context("reading the mouse position")? };
+    let hwnd = root_window_at(p);
+    let pid = window_pid(hwnd);
+    if hwnd.is_invalid() || pid == std::process::id() {
+        return Ok(None);
+    }
+    let (Some(process), Some(r)) = (process_name(pid), window_rect(hwnd)) else { return Ok(None) };
+    let window_title = window_title(hwnd);
+    // These host many unrelated windows, so the program alone says nothing.
+    let shared = matches!(process.as_str(), "applicationframehost.exe" | "explorer.exe");
+    let mut out = PickedTarget {
+        window: WindowTarget { process, title: if shared { window_title.clone() } else { String::new() } },
+        window_title,
+        screen_x: p.x,
+        screen_y: p.y,
+        window_x: p.x - r.left,
+        window_y: p.y - r.top,
+        ..Default::default()
+    };
+    let uia = automation()?;
+    // SAFETY: COM calls on live interfaces.
+    let Ok(mut e) = (unsafe { uia.ElementFromPoint(p) }) else { return Ok(Some(out)) };
+    if !CLICKABLE.contains(&kind_of(&e)) {
+        // The pointer is usually over the label or icon inside a button.
+        if let Ok(walker) = unsafe { uia.ControlViewWalker() } {
+            let mut up = e.clone();
+            for _ in 0..3 {
+                let Ok(parent) = (unsafe { walker.GetParentElement(&up) }) else { break };
+                if CLICKABLE.contains(&kind_of(&parent)) {
+                    e = parent;
+                    break;
+                }
+                up = parent;
+            }
+        }
+    }
+    out.label = name_of(&e);
+    let (id, kind) = (id_of(&e), kind_of(&e).to_string());
+    // The text may change (a clock, a counter) or be translated, so prefer the id alone.
+    out.control = if id.is_empty() {
+        ControlTarget { id, name: out.label.clone(), kind }
+    } else {
+        ControlTarget { id, name: String::new(), kind }
+    };
+    if verify && !(out.control.id.is_empty() && out.control.name.is_empty()) {
+        let windows = visible_windows(&out.window);
+        let count = |c: &ControlTarget| find_controls(&uia, &windows, c).map_or(0, |f| f.len());
+        out.matches = count(&out.control);
+        if out.matches != 1 && !out.control.id.is_empty() && !out.label.is_empty() {
+            let named = ControlTarget { name: out.label.clone(), ..out.control.clone() };
+            let n = count(&named);
+            if n == 1 {
+                (out.control, out.matches) = (named, n);
+            }
+        }
+    }
+    Ok(Some(out))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tooltips_match_loosely_but_not_blindly() {
+        let hints = vec!["Time Doctor 2".to_string(), "timedoctor2".to_string(), String::new()];
+        assert!(tooltip_matches("Time Doctor 2\nTracking: 02:20", &hints));
+        assert!(tooltip_matches("time doctor", &hints));
+        assert!(!tooltip_matches("", &hints));
+        assert!(!tooltip_matches("Windscribe", &hints));
+        assert!(!tooltip_matches("2", &hints));
+    }
+
+    #[test]
+    fn missing_apps_are_reported() {
+        let ghost = WindowTarget { process: "no-such-app-ss.exe".into(), title: String::new() };
+        let c = ControlTarget { name: "OK".into(), ..Default::default() };
+        assert!(!control_exists(&ghost, &c).unwrap());
+        let e = use_control(&ghost, &c, ControlOp::Click, "", Duration::ZERO, &CancellationToken::new()).unwrap_err();
+        assert!(e.to_string().contains("isn't running"), "{e}");
+    }
+}

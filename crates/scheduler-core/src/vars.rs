@@ -179,6 +179,16 @@ pub fn expand(input: &str, ctx: &RunContext) -> String {
     replace_vars(input, |k| static_value(k, ctx).or_else(|| dynamic_value(k, ctx)))
 }
 
+/// Expand the variables in a desktop step's app and window title.
+pub fn expand_window(w: &crate::model::WindowTarget, ctx: &RunContext) -> crate::model::WindowTarget {
+    crate::model::WindowTarget { process: w.process.clone(), title: expand(&w.title, ctx) }
+}
+
+/// Expand the variables in the description of a control.
+pub fn expand_control(c: &crate::model::ControlTarget, ctx: &RunContext) -> crate::model::ControlTarget {
+    crate::model::ControlTarget { id: c.id.clone(), name: expand(&c.name, ctx), kind: c.kind.clone() }
+}
+
 /// Expand variables including `{{secret:NAME}}` (web requests only).
 pub fn expand_with_secrets(input: &str, ctx: &RunContext, secrets: &HashMap<String, String>) -> String {
     replace_vars(input, |k| match k.strip_prefix("secret:") {

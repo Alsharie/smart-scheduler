@@ -13,6 +13,14 @@ mod unix;
 #[cfg(not(windows))]
 pub use self::unix::*;
 
+/// Driving other apps: windows, tray icons, controls, mouse and keyboard.
+#[cfg(windows)]
+#[path = "ui_windows.rs"]
+pub mod ui;
+#[cfg(not(windows))]
+#[path = "ui_unix.rs"]
+pub mod ui;
+
 /// Platform-neutral helpers built on sysinfo.
 pub mod processes {
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};

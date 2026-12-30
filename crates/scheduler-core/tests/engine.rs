@@ -450,6 +450,65 @@ fn harmless_system_actions_run_as_quick_actions() {
     e.shutdown();
 }
 
+#[test]
+fn desktop_steps_json_shape_and_validation() {
+    use scheduler_core::safety::validate_action;
+    let press: Action = serde_json::from_str(
+        r#"{"type":"useControl","window":{"process":"app.exe","title":""},"control":{"id":"stop","name":"","kind":"button"},"op":"click","text":"","timeoutSecs":10}"#,
+    )
+    .unwrap();
+    assert_eq!(press.permission(), PermissionKind::Input);
+    assert_eq!(press.describe(), "Press button [stop] in app.exe");
+    assert!(validate_action(&press).is_ok());
+
+    let window = WindowTarget { process: "app.exe".into(), title: String::new() };
+    let nothing = Action::UseControl {
+        window: window.clone(),
+        control: ControlTarget { kind: "button".into(), ..Default::default() },
+        op: ControlOp::Click,
+        text: String::new(),
+        timeout_secs: 1,
+    };
+    assert!(validate_action(&nothing).is_err());
+    assert!(validate_action(&Action::ShowApp { window: WindowTarget::default(), launch: String::new() }).is_err());
+    let press_keys =
+        |value: &str| Action::Keyboard { op: KeyboardOp::Press, value: value.into(), window: window.clone() };
+    assert!(validate_action(&press_keys("Ctrl+S, Enter")).is_ok());
+    assert!(validate_action(&press_keys("Ctrl+Nope")).is_err());
+
+    // Settings saved before this permission existed keep working.
+    let old: Permissions = serde_json::from_str(r#"{"apps":true,"services":false}"#).unwrap();
+    assert!(old.input);
+}
+
+#[test]
+fn desktop_steps_respect_their_permission_and_condition() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (e, _) = engine(tmp.path());
+    let mut s = e.settings();
+    s.permissions.input = false;
+    e.save_settings(s).unwrap();
+    // Blocked before anything moves.
+    let mv = Action::Mouse { op: MouseOp::Move, x: 0, y: 0, window: WindowTarget::default() };
+    let run = wait_for_run(&e, e.run_quick(mv).unwrap().unwrap(), Duration::from_secs(10));
+    assert_eq!(run.status, RunStatus::Failed);
+    assert!(run.error.unwrap().contains("Control the mouse, keyboard and other apps"));
+
+    // An app that isn't running has nothing on screen.
+    let when = Condition {
+        check: Check::ControlExists {
+            window: WindowTarget { process: "no-such-app-ss.exe".into(), title: String::new() },
+            control: ControlTarget { name: "Stop".into(), ..Default::default() },
+        },
+        negate: false,
+    };
+    let branch = Action::If { when, then_steps: vec![], else_steps: vec![] };
+    let run = wait_for_run(&e, e.run_quick(branch).unwrap().unwrap(), Duration::from_secs(20));
+    assert_eq!(run.status, RunStatus::Success);
+    assert!(e.run_logs(run.id).unwrap().iter().any(|l| l.message.contains("? No")));
+    e.shutdown();
+}
+
 #[cfg(windows)]
 #[test]
 fn volume_roundtrip_through_core_audio() {

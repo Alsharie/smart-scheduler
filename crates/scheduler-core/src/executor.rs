@@ -14,6 +14,8 @@ use crate::model::*;
 use crate::vars::{expand, RunContext, StepVars};
 
 const MAX_OUTPUT: usize = 32 * 1024;
+/// Longest text taken from a control in another app, in characters.
+pub(crate) const MAX_CONTROL_TEXT: usize = 8 * 1024;
 const MAX_NESTING: usize = 5;
 
 #[derive(Debug, Default)]
@@ -442,6 +444,30 @@ impl Exec<'_> {
                     Err(e) => Err(e.into()),
                 }
             }
+            Action::ShowApp { window, launch } => {
+                let (w, l) = (crate::vars::expand_window(window, &self.ctx), self.text(launch));
+                self.desktop(move |cancel| crate::platform::ui::show_app(&w, &l, cancel).map(ActionOutput::msg)).await
+            }
+            Action::UseControl { window, control, op, text, timeout_secs } => {
+                let w = crate::vars::expand_window(window, &self.ctx);
+                let c = crate::vars::expand_control(control, &self.ctx);
+                let (op, text, wait) = (*op, self.text(text), Duration::from_secs(*timeout_secs as u64));
+                self.desktop(move |cancel| {
+                    let (message, value) = crate::platform::ui::use_control(&w, &c, op, &text, wait, cancel)?;
+                    Ok(ActionOutput { message, value, ..Default::default() })
+                })
+                .await
+            }
+            Action::Mouse { op, x, y, window } => {
+                let (op, x, y, w) = (*op, *x, *y, crate::vars::expand_window(window, &self.ctx));
+                self.desktop(move |cancel| crate::platform::ui::mouse(op, x, y, &w, cancel).map(ActionOutput::msg))
+                    .await
+            }
+            Action::Keyboard { op, value, window } => {
+                let (op, v, w) = (*op, self.text(value), crate::vars::expand_window(window, &self.ctx));
+                self.desktop(move |cancel| crate::platform::ui::keyboard(op, &v, &w, cancel).map(ActionOutput::msg))
+                    .await
+            }
             Action::Wait { seconds } => {
                 if sleep_or_cancel(&self.cancel, Duration::from_secs(*seconds as u64)).await {
                     Ok(ActionOutput::msg(format!("Waited {seconds}s")))
@@ -449,6 +475,25 @@ impl Exec<'_> {
                     Err(ActionFailure::cancelled())
                 }
             }
+        }
+    }
+
+    /// Run a step that drives other apps, on a blocking thread. One at a time: two
+    /// tasks sharing the mouse, keyboard and front window would garble each other.
+    async fn desktop(
+        &self,
+        f: impl FnOnce(&CancellationToken) -> anyhow::Result<ActionOutput> + Send + 'static,
+    ) -> ActionResult {
+        static DESKTOP: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _turn = tokio::select! {
+            guard = DESKTOP.lock() => guard,
+            _ = self.cancel.cancelled() => return Err(ActionFailure::cancelled()),
+        };
+        let cancel = self.cancel.clone();
+        match tokio::task::spawn_blocking(move || f(&cancel)).await? {
+            Ok(o) => Ok(o),
+            Err(_) if self.cancel.is_cancelled() => Err(ActionFailure::cancelled()),
+            Err(e) => Err(e.into()),
         }
     }
 
@@ -1053,6 +1098,7 @@ fn permission_label(kind: PermissionKind) -> &'static str {
         PermissionKind::Services => "Control system services",
         PermissionKind::System => "Power, sound, display and network",
         PermissionKind::Network => "Send web requests",
+        PermissionKind::Input => "Control the mouse, keyboard and other apps",
         PermissionKind::None => "",
     }
 }

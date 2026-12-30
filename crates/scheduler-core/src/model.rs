@@ -346,6 +346,82 @@ pub enum ServiceOperation {
     Restart,
 }
 
+/// Which app's windows a desktop step works with.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WindowTarget {
+    /// Executable name, e.g. `timedoctor2.exe`. Empty = the whole screen (mouse)
+    /// or whatever window is in front (keyboard).
+    pub process: String,
+    /// Only windows whose title contains this text; empty = any window of the app.
+    pub title: String,
+}
+
+impl WindowTarget {
+    pub fn is_empty(&self) -> bool {
+        self.process.trim().is_empty()
+    }
+
+    pub fn describe(&self) -> String {
+        if self.title.trim().is_empty() {
+            self.process.clone()
+        } else {
+            format!("{} (window \"{}\")", self.process, self.title)
+        }
+    }
+}
+
+/// A button, field or label inside another app, as Windows accessibility sees it.
+/// Every part that is filled in must match.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ControlTarget {
+    /// The app's internal id for the control. Survives language and text changes.
+    pub id: String,
+    /// The visible text (ignoring upper/lower case).
+    pub name: String,
+    /// `button`, `edit`, `text`, …; empty = any kind.
+    pub kind: String,
+}
+
+impl ControlTarget {
+    pub fn describe(&self) -> String {
+        let kind = if self.kind.is_empty() { "control" } else { self.kind.as_str() };
+        match (self.name.trim(), self.id.trim()) {
+            ("", id) => format!("{kind} [{id}]"),
+            (name, "") => format!("{kind} \"{name}\""),
+            (name, id) => format!("{kind} \"{name}\" [{id}]"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ControlOp {
+    Click,
+    /// The control's text becomes the step's result.
+    Read,
+    SetText,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum MouseOp {
+    Move,
+    Click,
+    DoubleClick,
+    RightClick,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum KeyboardOp {
+    /// Type `value` as text.
+    Type,
+    /// Press shortcuts such as `Ctrl+S` or `Ctrl+A, Delete`.
+    Press,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Action {
@@ -511,6 +587,47 @@ pub enum Action {
         #[serde(default)]
         overwrite: bool,
     },
+    /// Bring an app's window to the front, wherever it is: minimized, behind
+    /// others, or closed to the tray.
+    ShowApp {
+        window: WindowTarget,
+        /// Started when the app isn't running or its window can't be brought back.
+        #[serde(default)]
+        launch: String,
+    },
+    /// Press, read or fill in a control inside another app.
+    UseControl {
+        window: WindowTarget,
+        control: ControlTarget,
+        op: ControlOp,
+        /// The text for `ControlOp::SetText`.
+        #[serde(default)]
+        text: String,
+        /// How long to wait for the control to appear.
+        #[serde(default = "default_control_timeout")]
+        timeout_secs: u32,
+    },
+    /// Move the mouse to a point and optionally click.
+    Mouse {
+        op: MouseOp,
+        /// Pixels from the window's top-left corner, or from the main screen's
+        /// when no app is given.
+        x: i32,
+        y: i32,
+        #[serde(default)]
+        window: WindowTarget,
+    },
+    /// Type text or press shortcuts.
+    Keyboard {
+        op: KeyboardOp,
+        value: String,
+        #[serde(default)]
+        window: WindowTarget,
+    },
+}
+
+fn default_control_timeout() -> u32 {
+    10
 }
 
 fn default_max_items() -> u32 {
@@ -708,6 +825,7 @@ pub enum PermissionKind {
     Services,
     System,
     Network,
+    Input,
     None,
 }
 
@@ -727,6 +845,8 @@ impl Action {
             Action::System { op } => op.permission(),
             Action::HttpRequest { .. } => PermissionKind::Network,
             Action::Zip { .. } | Action::Unzip { .. } => PermissionKind::Files,
+            Action::ShowApp { .. } => PermissionKind::Apps,
+            Action::UseControl { .. } | Action::Mouse { .. } | Action::Keyboard { .. } => PermissionKind::Input,
             // Blocks check each inner step's permission when it runs.
             Action::If { .. } | Action::ForEach { .. } | Action::Ask { .. } => PermissionKind::None,
             Action::OpenUrl { .. }
@@ -786,6 +906,43 @@ impl Action {
             Action::ForEach { source: LoopSource::Lines { .. }, .. } => "For each line".into(),
             Action::Zip { source, destination, .. } => format!("Zip {source} → {destination}"),
             Action::Unzip { archive, destination, .. } => format!("Unzip {archive} → {destination}"),
+            Action::ShowApp { window, launch } => {
+                if launch.trim().is_empty() {
+                    format!("Show {}", window.describe())
+                } else {
+                    format!("Show {} (or start {launch})", window.describe())
+                }
+            }
+            Action::UseControl { window, control, op, text, .. } => {
+                let (c, w) = (control.describe(), window.describe());
+                match op {
+                    ControlOp::Click => format!("Press {c} in {w}"),
+                    ControlOp::Read => format!("Read {c} in {w}"),
+                    ControlOp::SetText => format!("Enter \"{text}\" into {c} in {w}"),
+                }
+            }
+            Action::Mouse { op, x, y, window } => {
+                let verb = match op {
+                    MouseOp::Move => "Move the mouse to",
+                    MouseOp::Click => "Click at",
+                    MouseOp::DoubleClick => "Double-click at",
+                    MouseOp::RightClick => "Right-click at",
+                };
+                let place =
+                    if window.is_empty() { "on the screen".into() } else { format!("in {}", window.describe()) };
+                format!("{verb} {x}, {y} {place}")
+            }
+            Action::Keyboard { op, value, window } => {
+                let what = match op {
+                    KeyboardOp::Type => format!("Type \"{value}\""),
+                    KeyboardOp::Press => format!("Press {value}"),
+                };
+                if window.is_empty() {
+                    format!("{what} in the window in front")
+                } else {
+                    format!("{what} in {}", window.describe())
+                }
+            }
         }
     }
 
@@ -836,6 +993,11 @@ pub enum Check {
         left: String,
         op: CompareOp,
         right: String,
+    },
+    /// A button, field or label is on screen in another app.
+    ControlExists {
+        window: WindowTarget,
+        control: ControlTarget,
     },
 }
 
@@ -999,6 +1161,8 @@ pub struct Permissions {
     pub system: bool,
     /// Web requests (APIs, webhooks).
     pub network: bool,
+    /// Use the mouse and keyboard, and press controls in other apps.
+    pub input: bool,
     /// Service names that automations may start/stop.
     pub approved_services: Vec<String>,
     /// Pass `-ExecutionPolicy Bypass` when running .ps1 scripts (this process only).
@@ -1016,6 +1180,7 @@ impl Default for Permissions {
             services: false,
             system: true,
             network: true,
+            input: true,
             approved_services: vec![],
             powershell_bypass: false,
         }
@@ -1033,6 +1198,7 @@ impl Permissions {
             PermissionKind::Services => self.services,
             PermissionKind::System => self.system,
             PermissionKind::Network => self.network,
+            PermissionKind::Input => self.input,
             PermissionKind::None => true,
         }
     }
@@ -1134,6 +1300,25 @@ pub struct MonitorStatus {
     pub active: bool,
     pub detail: Option<String>,
     pub last_fired_at: Option<DateTime<Utc>>,
+}
+
+/// What is under the mouse pointer, for "Pick on screen" in the editor.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PickedTarget {
+    pub window: WindowTarget,
+    /// The window's full title, for display.
+    pub window_title: String,
+    pub control: ControlTarget,
+    /// The control's visible text even when it isn't used to find it.
+    pub label: String,
+    /// How many controls match `control` (1 = it identifies exactly one).
+    pub matches: usize,
+    /// Position on the screen, and from the window's top-left corner.
+    pub screen_x: i32,
+    pub screen_y: i32,
+    pub window_x: i32,
+    pub window_y: i32,
 }
 
 /// A question an "Ask" step is waiting on.

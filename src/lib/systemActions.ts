@@ -135,6 +135,7 @@ export const PERMISSION_LABEL = {
   delete: "Delete files",
   files: "Create, copy, move and rename files",
   apps: "Open and close applications",
+  input: "Control the mouse, keyboard and other apps",
 } as const;
 
 export function describeSystemOp(op: SystemOp): string {

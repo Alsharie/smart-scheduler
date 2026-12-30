@@ -5,6 +5,7 @@
 //! (`--autostart`), so schedules survive reboots.
 
 mod commands;
+mod picker;
 mod tray;
 mod updates;
 
@@ -355,6 +356,12 @@ pub fn run() {
                 }
                 return;
             }
+            if label == picker::LABEL {
+                if let WindowEvent::CloseRequested { .. } = event {
+                    picker::cancel();
+                }
+                return;
+            }
             if let Some(id) = label.strip_prefix(PROMPT_PREFIX) {
                 // Closing a question window without answering dismisses the question.
                 if let WindowEvent::CloseRequested { .. } = event {
@@ -427,6 +434,7 @@ pub fn run() {
             commands::get_prompt,
             commands::answer_prompt,
             commands::pending_prompts,
+            commands::pick_target,
             commands::hide_launcher,
             commands::open_main,
         ])

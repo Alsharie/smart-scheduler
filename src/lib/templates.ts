@@ -14,6 +14,7 @@ import {
   MoonStar,
   PowerOff,
   Sparkles,
+  TimerOff,
   Trash,
 } from "lucide-react";
 import { blankTask, newStep } from "./catalog";
@@ -295,6 +296,38 @@ export const TEMPLATES: Template[] = [
         }),
       ],
     }),
+  },
+  {
+    id: "time-doctor",
+    title: "Stop Time Doctor after work",
+    summary: "Weekdays at 17:00: open Time Doctor and press its timer button, but only if the timer is running.",
+    icon: TimerOff,
+    build: () => {
+      const window = { process: "timedoctor2.exe", title: "" };
+      const readTimer = () =>
+        step({ type: "useControl", window, control: { id: "ActivityBar.contents.timeLabel", name: "", kind: "text" }, op: "read", text: "", timeoutSecs: 10 }, "Read the timer");
+      // The button starts and stops, so it's only pressed when the two readings differ.
+      const ticking = { type: "compare", left: "{{step2.output}}", op: "notEquals", right: "{{step4.output}}", negate: false } as const;
+      return {
+        ...blankTask(),
+        name: "Stop Time Doctor",
+        description: "Stops tracking when my shift ends",
+        triggers: [{ type: "weekly", days: [1, 2, 3, 4, 5], time: "17:00:00" }],
+        // Catching up later could press the button at the wrong time.
+        options: { ...blankTask().options, runMissed: false },
+        steps: [
+          step({ type: "showApp", window, launch: `${home}\\TimeDoctor2\\timedoctor2.exe` }, "Open Time Doctor"),
+          readTimer(),
+          step({ type: "wait", seconds: 3 }),
+          { ...readTimer(), name: "Read the timer again" },
+          {
+            ...step({ type: "useControl", window, control: { id: "ActivityBar.contents.actionButton", name: "", kind: "button" }, op: "click", text: "", timeoutSecs: 10 }, "Press the timer button"),
+            condition: ticking,
+          },
+          { ...step({ type: "notify", title: "Pressed stop in Time Doctor", message: "The timer was at {{step4.output}}." }), condition: ticking },
+        ],
+      };
+    },
   },
   {
     id: "break",

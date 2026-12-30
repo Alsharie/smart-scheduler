@@ -31,6 +31,12 @@ pub async fn evaluate(cond: &Condition, prev_ok: bool, ctx: &RunContext) -> (boo
             (days.contains(&today), "today is a selected day".to_string())
         }
         Check::PreviousStepSucceeded => (prev_ok, "the previous step succeeded".to_string()),
+        Check::ControlExists { window, control } => {
+            let (w, c) = (crate::vars::expand_window(window, ctx), crate::vars::expand_control(control, ctx));
+            let what = format!("the {} is on screen in {}", c.describe(), w.describe());
+            let found = tokio::task::spawn_blocking(move || crate::platform::ui::control_exists(&w, &c)).await;
+            (matches!(found, Ok(Ok(true))), what)
+        }
         Check::Compare { left, op, right } => {
             let (l, r) = (expand(left, ctx), expand(right, ctx));
             (compare(&l, *op, &r), format!("\"{}\" {} \"{}\"", short(&l), op_text(*op), short(&r)))

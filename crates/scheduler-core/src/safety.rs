@@ -4,7 +4,7 @@ use std::path::{Component, Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use crate::model::{Action, LoopSource, Step, Task};
+use crate::model::{Action, ControlTarget, KeyboardOp, LoopSource, Step, Task, WindowTarget};
 
 /// Fingerprint of exactly what a task executes. The engine refuses to run a task
 /// whose current steps don't match the fingerprint the user approved in the UI,
@@ -237,7 +237,30 @@ fn validate_condition(cond: &crate::model::Condition) -> Result<(), String> {
         crate::model::Check::ProcessRunning { process } if !valid_process_name(process) => {
             Err("invalid process name in condition".into())
         }
+        crate::model::Check::ControlExists { window, control } => {
+            validate_window(window, true)?;
+            validate_control(control)
+        }
         _ => Ok(()),
+    }
+}
+
+fn validate_window(w: &WindowTarget, required: bool) -> Result<(), String> {
+    if w.is_empty() {
+        return if required { Err("Choose the app (its program name, e.g. notepad.exe)".into()) } else { Ok(()) };
+    }
+    if valid_process_name(&w.process) {
+        Ok(())
+    } else {
+        Err("Enter a valid program name, e.g. notepad.exe".into())
+    }
+}
+
+fn validate_control(c: &ControlTarget) -> Result<(), String> {
+    if c.id.trim().is_empty() && c.name.trim().is_empty() {
+        Err("Choose a button or field: pick it on screen, or enter its text or id".into())
+    } else {
+        Ok(())
     }
 }
 
@@ -336,6 +359,25 @@ pub fn validate_action(action: &Action) -> Result<(), String> {
         Action::Unzip { archive, destination, .. } => {
             require(archive, "Archive")?;
             require(destination, "Destination folder")
+        }
+        Action::ShowApp { window, .. } => validate_window(window, true),
+        Action::UseControl { window, control, timeout_secs, .. } => {
+            validate_window(window, true)?;
+            validate_control(control)?;
+            if *timeout_secs > 3600 {
+                return Err("Wait at most an hour for the control to appear".into());
+            }
+            Ok(())
+        }
+        Action::Mouse { window, .. } => validate_window(window, false),
+        Action::Keyboard { op, value, window } => {
+            validate_window(window, false)?;
+            match op {
+                KeyboardOp::Press => crate::keys::parse(value).map(|_| ()),
+                KeyboardOp::Type if value.is_empty() => Err("Text is required".into()),
+                KeyboardOp::Type if value.chars().count() > 10_000 => Err("Type at most 10000 characters".into()),
+                KeyboardOp::Type => Ok(()),
+            }
         }
         Action::HttpRequest { url, headers, timeout_secs, .. } => {
             require(url, "Address")?;

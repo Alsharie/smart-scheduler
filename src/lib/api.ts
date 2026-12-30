@@ -5,6 +5,7 @@ import type {
   AppInfo,
   EngineStatus,
   MonitorStatus,
+  PickedTarget,
   PromptRequest,
   Run,
   RunFilter,
@@ -65,6 +66,8 @@ export const api = {
   /** `answer: null` dismisses the question. */
   answerPrompt: (id: string, answer: string | null) => invoke<boolean>("answer_prompt", { id, answer }),
   pendingPrompts: () => invoke<PromptRequest[]>("pending_prompts"),
+  /** Lets the user point at something on the screen; null when cancelled. */
+  pickTarget: () => invoke<PickedTarget | null>("pick_target"),
   hideLauncher: () => invoke<void>("hide_launcher"),
   openMain: (route?: string) => invoke<void>("open_main", { route: route ?? null }),
 };

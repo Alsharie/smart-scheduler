@@ -4,6 +4,7 @@ import { useSettings, useTasks } from "../lib/queries";
 import { COMPARE_TEXT, actionMeta, isWindows } from "../lib/catalog";
 import { insideLoop, topLevelIndex } from "../lib/steps";
 import type { Action, Check, Condition, LoopSource, Step } from "../lib/types";
+import { ControlFields, DesktopFields, PickButton, WindowFields, checkPick } from "./DesktopFields";
 import { PathInput, VARIABLES_HINT } from "./PathInput";
 import { SystemOpFields } from "./SystemOpFields";
 import { PERMISSION_LABEL, systemPermission } from "../lib/systemActions";
@@ -320,6 +321,19 @@ export function ActionFields({
           </Checkbox>
         </div>
       );
+    case "showApp":
+    case "useControl":
+    case "mouse":
+    case "keyboard": {
+      const need = action.type === "showApp" ? "apps" : "input";
+      return (
+        <div className="space-y-3">
+          <DesktopFields action={action} onChange={onChange} />
+          {perms && !perms[need] && <Warning>“{PERMISSION_LABEL[need]}” is turned off in Settings → Permissions. This step will be blocked.</Warning>}
+          <p className="text-[12px] text-ink-3">Works while you're signed in and the PC is unlocked. Apps running as administrator can't be controlled.</p>
+        </div>
+      );
+    }
     case "wait":
       return (
         <Field label="Wait for" className="w-48">
@@ -387,6 +401,11 @@ const CHECKS: { type: Check["type"]; label: string; make: () => Check }[] = [
   { type: "timeBetween", label: "The time is between", make: () => ({ type: "timeBetween", start: "09:00:00", end: "17:00:00" }) },
   { type: "dayOfWeek", label: "Today is one of", make: () => ({ type: "dayOfWeek", days: [1, 2, 3, 4, 5] }) },
   { type: "previousStepSucceeded", label: "The previous step succeeded", make: () => ({ type: "previousStepSucceeded" }) },
+  {
+    type: "controlExists",
+    label: "A button or text is on screen",
+    make: () => ({ type: "controlExists", window: { process: "", title: "" }, control: { id: "", name: "", kind: "" } }),
+  },
   { type: "compare", label: "A value matches…", make: () => ({ type: "compare", left: "{{prev.status}}", op: "equals", right: "200" }) },
 ];
 
@@ -441,6 +460,13 @@ export function ConditionFields({ condition, onChange }: { condition: Condition;
             </div>
           )}
           {condition.type === "dayOfWeek" && <DayPicker days={condition.days} onChange={(days) => onChange({ ...condition, days })} />}
+          {condition.type === "controlExists" && (
+            <div className="space-y-3">
+              <WindowFields window={condition.window} onChange={(window) => onChange({ ...condition, window })} />
+              <ControlFields control={condition.control} onChange={(control) => onChange({ ...condition, control })} />
+              <PickButton onPick={(t) => checkPick(t) && onChange({ ...condition, window: t.window, control: t.control })}>Pick on screen</PickButton>
+            </div>
+          )}
           {condition.type === "compare" && (
             <div className="space-y-2">
               <Input mono value={condition.left} onChange={(e) => onChange({ ...condition, left: e.target.value })} placeholder="{{step1.status}}" aria-label="Value" />

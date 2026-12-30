@@ -241,7 +241,7 @@ let settings: Settings = {
   emergencyHotkey: "CommandOrControl+Alt+Shift+X",
     launcherHotkey: "CommandOrControl+Alt+Space",
   paused: false,
-  permissions: { apps: true, commands: true, scripts: true, files: true, delete: true, services: false, system: true, network: true, approvedServices: ["Spooler"], powershellBypass: false },
+  permissions: { apps: true, commands: true, scripts: true, files: true, delete: true, services: false, system: true, network: true, input: true, approvedServices: ["Spooler"], powershellBypass: false },
   autoCheckUpdates: true,
 };
 
@@ -260,6 +260,18 @@ const samplePrompt = {
   defaultAnswer: "Shut down",
   timeoutSecs: 120,
   createdAt: new Date().toISOString(),
+};
+
+const samplePick = {
+  window: { process: "timedoctor2.exe", title: "" },
+  windowTitle: "Time Doctor 2",
+  control: { id: "ActivityBar.contents.actionButton", name: "", kind: "button" },
+  label: "",
+  matches: 1,
+  screenX: 1240,
+  screenY: 990,
+  windowX: 40,
+  windowY: 14,
 };
 
 export function installMockBackend(label = "main") {
@@ -329,11 +341,18 @@ export function installMockBackend(label = "main") {
           checking: false,
           installing: false,
         };
+      case "pick_target":
+        return samplePick;
       case "run_quick_action":
         return 42;
       case "validate_task":
         return null;
       case "plugin:event|listen":
+        // ?window=picker: act as if the pointer were over something.
+        if (a.event === "picker-target") {
+          const { runCallback } = (window as unknown as { __TAURI_INTERNALS__: { runCallback: (id: unknown, data: unknown) => void } }).__TAURI_INTERNALS__;
+          setTimeout(() => runCallback(a.handler, { event: a.event, id: 1, payload: samplePick }), 100);
+        }
         return 1;
       case "get_prompt":
         return a.id === "demo" || a.id === "text" ? (a.id === "text" ? { ...samplePrompt, id: "text", title: "Name for today's backup folder?", message: "", input: true, choices: [], defaultAnswer: "", timeoutSecs: 0 } : samplePrompt) : null;

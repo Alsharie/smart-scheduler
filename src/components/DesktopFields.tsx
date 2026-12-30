@@ -1,0 +1,231 @@
+import { useQuery } from "@tanstack/react-query";
+import { Crosshair, Play } from "lucide-react";
+import { type ReactNode, useId, useState } from "react";
+import { toast } from "sonner";
+import { api, errorText } from "../lib/api";
+import { CONTROL_KINDS } from "../lib/catalog";
+import type { Action, ControlTarget, PickedTarget, WindowTarget } from "../lib/types";
+import { PathInput } from "./PathInput";
+import { Button, Field, Input, NumberInput, Select, TextArea } from "./ui";
+
+type DesktopAction = Extract<Action, { type: "showApp" | "useControl" | "mouse" | "keyboard" }>;
+
+/** Hides this window and lets the user point at something on the screen. */
+export function PickButton({ onPick, children }: { onPick: (t: PickedTarget) => void; children: ReactNode }) {
+  const [busy, setBusy] = useState(false);
+  const pick = async () => {
+    setBusy(true);
+    try {
+      const t = await api.pickTarget();
+      if (t) onPick(t);
+    } catch (e) {
+      toast.error(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Button icon={<Crosshair className="size-4" />} loading={busy} onClick={pick}>
+      {children}
+    </Button>
+  );
+}
+
+/** Runs just this step for real and reports how it went. */
+function TryButton({ action }: { action: DesktopAction }) {
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    setBusy(true);
+    try {
+      const id = await api.runQuickAction(action);
+      if (id === null) return;
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 300));
+        const result = await api.getRun(id);
+        if (result?.status === "running") continue;
+        if (result?.status === "success") {
+          const log = (await api.runLogs(id)).filter((l) => l.level === "success" && l.stepName).pop();
+          toast.success(log?.message ?? "It worked");
+        } else toast.error(result?.error ?? "The step didn't finish");
+        return;
+      }
+    } catch (e) {
+      toast.error(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Button icon={<Play className="size-4" />} loading={busy} onClick={run} title="Does it for real, right now">
+      Try it now
+    </Button>
+  );
+}
+
+export function WindowFields({ window: w, onChange, optional }: { window: WindowTarget; onChange: (w: WindowTarget) => void; optional?: string }) {
+  const listId = useId();
+  const { data: processes = [] } = useQuery({ queryKey: ["processes"], queryFn: api.listProcesses, staleTime: 15_000 });
+  return (
+    <div className="grid grid-cols-2 gap-3">
+      <Field label="App" hint={optional ?? "Its program name, e.g. timedoctor2.exe"}>
+        <Input mono list={listId} value={w.process} onChange={(e) => onChange({ ...w, process: e.target.value })} placeholder={optional ? "Any" : "notepad.exe"} />
+        <datalist id={listId}>
+          {processes.map((p) => (
+            <option key={p} value={p} />
+          ))}
+        </datalist>
+      </Field>
+      <Field label="Window title contains" hint="Optional. Only if the app has several windows.">
+        <Input value={w.title} onChange={(e) => onChange({ ...w, title: e.target.value })} disabled={!w.process.trim()} />
+      </Field>
+    </div>
+  );
+}
+
+export function ControlFields({ control: c, onChange }: { control: ControlTarget; onChange: (c: ControlTarget) => void }) {
+  return (
+    <div className="grid grid-cols-2 gap-3">
+      <Field label="Text on it" hint="Leave empty if the text changes.">
+        <Input value={c.name} onChange={(e) => onChange({ ...c, name: e.target.value })} placeholder="Stop" />
+      </Field>
+      <Field label="Kind">
+        <Select value={c.kind} onChange={(e) => onChange({ ...c, kind: e.target.value })}>
+          <option value="">Any</option>
+          {Object.entries(CONTROL_KINDS).map(([k, label]) => (
+            <option key={k} value={k}>
+              {label}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      <Field label="Internal id" hint="Filled in by picking. Keeps working when the text or language changes." className="col-span-2">
+        <Input mono value={c.id} onChange={(e) => onChange({ ...c, id: e.target.value })} />
+      </Field>
+    </div>
+  );
+}
+
+/** Warns when what was picked can't be found again reliably. Returns whether it's usable. */
+export function checkPick(t: PickedTarget): boolean {
+  if (!t.control.id && !t.control.name) {
+    toast.error("That app doesn't say what is at that spot. Use a “Move or click the mouse” step instead.");
+    return false;
+  }
+  if (t.matches !== 1) {
+    toast.warning(
+      t.matches === 0
+        ? "Picked, but it couldn't be found again. Try it before relying on it."
+        : `${t.matches} items in that app look the same, so the step can't tell them apart. Add its text, or use a mouse step.`,
+    );
+  }
+  return true;
+}
+
+export function DesktopFields({ action, onChange }: { action: DesktopAction; onChange: (a: Action) => void }) {
+  const set = (patch: object) => onChange({ ...action, ...patch } as Action);
+  return (
+    <div className="space-y-3">
+      <Fields action={action} set={set} />
+      <div className="flex flex-wrap gap-2">
+        {action.type === "showApp" && <PickButton onPick={(t) => set({ window: t.window })}>Pick a window</PickButton>}
+        {action.type === "keyboard" && <PickButton onPick={(t) => set({ window: t.window })}>Pick a window</PickButton>}
+        {action.type === "useControl" && (
+          <PickButton onPick={(t) => checkPick(t) && set({ window: t.window, control: t.control })}>Pick on screen</PickButton>
+        )}
+        {action.type === "mouse" && (
+          <PickButton onPick={(t) => set(action.window.process ? { window: t.window, x: t.windowX, y: t.windowY } : { x: t.screenX, y: t.screenY })}>
+            Pick a point
+          </PickButton>
+        )}
+        <TryButton action={action} />
+      </div>
+    </div>
+  );
+}
+
+function Fields({ action, set }: { action: DesktopAction; set: (patch: object) => void }) {
+  switch (action.type) {
+    case "showApp":
+      return (
+        <>
+          <p className="text-[13px] text-ink-2">Brings the app to the front, whether it's minimized, behind other windows or closed to the tray.</p>
+          <WindowFields window={action.window} onChange={(window) => set({ window })} />
+          <Field label="Start it from" hint="Optional. Used when the app isn't running, or can't be opened from the tray.">
+            <PathInput value={action.launch} onChange={(launch) => set({ launch })} filters={[{ name: "Programs", extensions: ["exe", "lnk"] }, { name: "All files", extensions: ["*"] }]} />
+          </Field>
+        </>
+      );
+    case "useControl":
+      return (
+        <>
+          <Field label="What to do">
+            <Select value={action.op} onChange={(e) => set({ op: e.target.value })}>
+              <option value="click">Press it</option>
+              <option value="read">Read its text</option>
+              <option value="setText">Fill it in</option>
+            </Select>
+          </Field>
+          <WindowFields window={action.window} onChange={(window) => set({ window })} />
+          <ControlFields control={action.control} onChange={(control) => set({ control })} />
+          {action.op === "setText" && (
+            <Field label="Text to enter" hint="Saved as plain text in the task, so don't put passwords here.">
+              <Input value={action.text} onChange={(e) => set({ text: e.target.value })} />
+            </Field>
+          )}
+          <Field label="Wait for it up to" className="w-40">
+            <NumberInput suffix="sec" max={3600} value={action.timeoutSecs} onChange={(timeoutSecs) => set({ timeoutSecs })} />
+          </Field>
+          {action.op === "read" && <p className="text-[12px] text-ink-3">The text is this step's result, for example {"{{prev.output}}"} in the next step.</p>}
+        </>
+      );
+    case "mouse":
+      return (
+        <>
+          <Field label="What to do">
+            <Select value={action.op} onChange={(e) => set({ op: e.target.value })}>
+              <option value="click">Click</option>
+              <option value="doubleClick">Double-click</option>
+              <option value="rightClick">Right-click</option>
+              <option value="move">Move only</option>
+            </Select>
+          </Field>
+          <WindowFields window={action.window} onChange={(window) => set({ window })} optional="Leave empty to use a position on the screen." />
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="From the left">
+              <NumberInput suffix="px" min={-32768} max={32767} value={action.x} onChange={(x) => set({ x })} />
+            </Field>
+            <Field label="From the top">
+              <NumberInput suffix="px" min={-32768} max={32767} value={action.y} onChange={(y) => set({ y })} />
+            </Field>
+          </div>
+          <p className="text-[12px] text-ink-3">
+            {action.window.process
+              ? "Measured from the window's corner, so it still works when the window moves. "
+              : "Clicks whatever is at that spot when the step runs. "}
+            “Use a button or field” is more reliable when the app supports it.
+          </p>
+        </>
+      );
+    case "keyboard":
+      return (
+        <>
+          <Field label="What to do">
+            <Select value={action.op} onChange={(e) => set({ op: e.target.value, value: "" })}>
+              <option value="press">Press keys</option>
+              <option value="type">Type text</option>
+            </Select>
+          </Field>
+          {action.op === "press" ? (
+            <Field label="Keys" hint="Like Ctrl+S, Alt+F4, Enter or F5. Separate several with commas: Ctrl+A, Delete">
+              <Input mono value={action.value} onChange={(e) => set({ value: e.target.value })} placeholder="Ctrl+S" />
+            </Field>
+          ) : (
+            <Field label="Text" hint="Saved as plain text in the task, so don't put passwords here.">
+              <TextArea rows={3} value={action.value} onChange={(e) => set({ value: e.target.value })} />
+            </Field>
+          )}
+          <WindowFields window={action.window} onChange={(window) => set({ window })} optional="Recommended. Empty = whatever window is in front." />
+        </>
+      );
+  }
+}
