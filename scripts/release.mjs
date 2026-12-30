@@ -15,6 +15,7 @@
 //                       endpoint in tauri.conf.json, or GITHUB_REPOSITORY in Actions)
 //   --publish           create the GitHub release with the GitHub CLI (gh)
 //   --draft             create it as a draft: installed copies don't see it until you publish it
+//   --check             only check that a release can be built (key, version, tag, notes); takes a second
 //   --ci                for GitHub Actions: the pushed tag must match the version; nothing is changed
 //
 // Output: release/v<version>/ with the installers and latest.json. The app's update check
@@ -39,6 +40,8 @@ const paths = {
 };
 
 function fail(msg) {
+  // On GitHub this puts the reason on the run's page, not only in the log.
+  if (process.env.GITHUB_ACTIONS) console.log(`::error title=Release::${msg.replace(/%/g, "%25").replace(/\n/g, "%0A")}`);
   console.error(`\n✗ ${msg}`);
   process.exit(1);
 }
@@ -46,13 +49,14 @@ function fail(msg) {
 // ------------------------------------------------------------------ arguments
 
 const args = process.argv.slice(2);
-const opt = { version: null, notes: null, repo: null, publish: false, draft: false, ci: false, bump: false };
+const opt = { version: null, notes: null, repo: null, publish: false, draft: false, ci: false, bump: false, check: false };
 for (let i = 0; i < args.length; i++) {
   const a = args[i];
   if (a === "--publish") opt.publish = true;
   else if (a === "--draft") opt.draft = true;
   else if (a === "--ci") opt.ci = true;
   else if (a === "--bump") opt.bump = true;
+  else if (a === "--check") opt.check = true;
   else if (a === "--notes") opt.notes = args[++i] ?? fail("--notes needs a value");
   else if (a === "--repo") opt.repo = args[++i] ?? fail("--repo needs owner/name");
   else if (/^\d+\.\d+\.\d+$/.test(a)) opt.version = a;
@@ -121,13 +125,19 @@ if (!env.TAURI_SIGNING_PRIVATE_KEY) {
   if (opt.ci || !existsSync(keyPath)) {
     fail(
       opt.ci
-        ? "No updater key. Add the repository secret TAURI_SIGNING_PRIVATE_KEY (the contents of smart-scheduler-updater.key)."
+        ? `No updater key. On GitHub open Settings → Secrets and variables → Actions → New repository secret,
+name it TAURI_SIGNING_PRIVATE_KEY and paste the contents of smart-scheduler-updater.key. Then re-run this job.`
         : `No updater key: set TAURI_SIGNING_PRIVATE_KEY or create ${keyPath}`,
     );
   }
   env.TAURI_SIGNING_PRIVATE_KEY = keyPath;
 }
 env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ??= "";
+// A wrong paste (the .pub file, the file's path) would only show up when signing, after the whole build.
+const keyText = existsSync(env.TAURI_SIGNING_PRIVATE_KEY) ? read(env.TAURI_SIGNING_PRIVATE_KEY) : env.TAURI_SIGNING_PRIVATE_KEY;
+if (!Buffer.from(keyText.trim(), "base64").toString("latin1").includes("secret key")) {
+  fail("TAURI_SIGNING_PRIVATE_KEY isn't the updater's private key. It should hold the contents of smart-scheduler-updater.key, not of the .pub file.");
+}
 
 // ------------------------------------------------------------------ version checks
 
@@ -147,6 +157,12 @@ if (opt.ci && process.env.GITHUB_REF_NAME && process.env.GITHUB_REF_NAME !== tag
 const notesFile = join(root, "release-notes", `${version}.md`);
 if (opt.notes === null && existsSync(notesFile)) opt.notes = read(notesFile).trim();
 const notes = opt.notes ?? "";
+
+if (opt.check) {
+  if (!notes) fail(`Write release-notes/${version}.md first (what changed, for users).`);
+  console.log(`✓ Ready to build ${version}: key, versions, tag and notes are fine.`);
+  process.exit(0);
+}
 
 // ------------------------------------------------------------------ build
 

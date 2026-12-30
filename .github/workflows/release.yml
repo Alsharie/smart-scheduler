@@ -36,6 +36,12 @@ jobs:
           node-version: 22
           cache: npm
 
+      # Before the slow parts: is the key there, and do the tag, version and notes match?
+      - name: Check that a release can be built
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: node scripts/release.mjs --ci --check
+
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
