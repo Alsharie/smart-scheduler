@@ -1,21 +1,40 @@
 import { save } from "@tauri-apps/plugin-dialog";
 import clsx from "clsx";
-import { AlertTriangle, CopyPlus, Download, ListChecks, Pencil, Play, Plus, Search, ShieldAlert, ShieldCheck, Trash2, Upload, Workflow } from "lucide-react";
+import { AlertTriangle, ArchiveRestore, CopyPlus, Download, ListChecks, Pencil, Play, Plus, Search, ShieldAlert, ShieldCheck, Tag as TagIcon, Trash2, Upload, Workflow } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { ApprovalReview } from "../components/ApprovalReview";
+import { DeletedTasksDialog, useDeletedTasks } from "../components/DeletedTasks";
 import { Menu } from "../components/Menu";
 import { Page, PageHeader } from "../components/PageHeader";
-import { Button, ConfirmDialog, Empty, IconButton, Modal, Panel, StatusPill, Switch, Tag } from "../components/ui";
+import { uniqueTags } from "../components/Tags";
+import { Button, Empty, Field, IconButton, Input, Modal, Panel, Select, StatusPill, Switch, Tag } from "../components/ui";
 import { api, errorText } from "../lib/api";
-import { describeTrigger, triggerIcon } from "../lib/catalog";
+import { TIME_TRIGGERS, describeTrigger, triggerIcon } from "../lib/catalog";
 import { formatClock, relative } from "../lib/format";
 import { useTaskActions, useTasks } from "../lib/queries";
 import type { Task } from "../lib/types";
 import { importTasksFlow } from "./Settings";
 
 type Filter = "all" | "enabled" | "disabled" | "approval" | "failing";
+
+type Sort = "created" | "name" | "next" | "last";
+
+const SORTS: [Sort, string][] = [
+  ["created", "Oldest first"],
+  ["name", "Name"],
+  ["next", "Next run"],
+  ["last", "Last run"],
+];
+
+/** Missing times go last. */
+const compare: Record<Sort, (a: Task, b: Task) => number> = {
+  created: () => 0,
+  name: (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }),
+  next: (a, b) => (a.enabled && a.nextRunAt ? a.nextRunAt : "~").localeCompare(b.enabled && b.nextRunAt ? b.nextRunAt : "~"),
+  last: (a, b) => (b.lastRunAt ?? "").localeCompare(a.lastRunAt ?? ""),
+};
 
 export function Tasks() {
   const navigate = useNavigate();
@@ -24,7 +43,11 @@ export function Tasks() {
   const [query, setQuery] = useState("");
   const { data: tasks = [], isLoading } = useTasks();
   const actions = useTaskActions();
-  const [toDelete, setToDelete] = useState<Task | null>(null);
+  const [sort, setSort] = useState<Sort>(() => (localStorage.getItem("tasks-sort") as Sort) in compare ? (localStorage.getItem("tasks-sort") as Sort) : "created");
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [showDeleted, setShowDeleted] = useState(false);
+  const [tagging, setTagging] = useState(false);
+  const { data: deleted = [] } = useDeletedTasks();
   const [toApprove, setToApprove] = useState<Task | null>(null);
 
   const unapproved = (t: Task) => !t.approved && !t.loadError;
@@ -40,21 +63,42 @@ export function Tasks() {
     [tasks],
   );
 
-  const shown = tasks.filter((t) => {
+  const tags = useMemo(() => uniqueTags(tasks.flatMap((t) => t.tags ?? [])), [tasks]);
+  // A tag whose last task lost it can't be chosen any more.
+  const tag = tags.includes(params.get("tag") ?? "") ? params.get("tag") : null;
+  const hasTag = (t: Task, wanted: string) => !!t.tags?.some((x) => x.toLowerCase() === wanted.toLowerCase());
+  const go = (next: { filter?: Filter; tag?: string | null }) => {
+    const f = next.filter ?? filter;
+    const g = next.tag === undefined ? tag : next.tag;
+    setParams({ ...(f !== "all" && { filter: f }), ...(g && { tag: g }) });
+  };
+
+  const matching = tasks.filter((t) => {
     if (filter === "enabled" && !t.enabled) return false;
     if (filter === "disabled" && t.enabled) return false;
     if (filter === "approval" && !unapproved(t)) return false;
     if (filter === "failing" && !(t.lastStatus === "failed" || t.lastStatus === "interrupted")) return false;
+    if (tag && !hasTag(t, tag)) return false;
     const q = query.trim().toLowerCase();
-    return !q || t.name.toLowerCase().includes(q) || t.description.toLowerCase().includes(q);
+    return !q || [t.name, t.description, ...(t.tags ?? [])].some((x) => x.toLowerCase().includes(q));
   });
+  const shown = [...matching].sort(compare[sort]);
+  // Only what is visible is acted on.
+  const selected = shown.filter((t) => picked.has(t.id));
+  const pick = (ids: string[], on: boolean) => {
+    const next = new Set(picked);
+    for (const id of ids) if (on) next.add(id); else next.delete(id);
+    setPicked(next);
+  };
+  const change = (list: Task[], done: string, work: (t: Task) => Promise<unknown>) => actions.each.mutate({ tasks: list, change: work, done });
 
-  const exportOne = async (t: Task) => {
-    const path = await save({ defaultPath: `${t.name.replace(/[\\/:*?"<>|]/g, "_")}.scheduler.json`, filters: [{ name: "Smart Scheduler", extensions: ["json"] }] });
+  const exportTasks = async (list: Task[]) => {
+    const name = list.length === 1 ? `${list[0].name.replace(/[\\/:*?"<>|]/g, "_")}.scheduler.json` : "smart-scheduler-tasks.json";
+    const path = await save({ defaultPath: name, filters: [{ name: "Smart Scheduler", extensions: ["json"] }] });
     if (!path) return;
     try {
-      await api.exportTasks(path, [t.id]);
-      toast.success(`Exported “${t.name}”`);
+      const n = await api.exportTasks(path, list.map((t) => t.id));
+      toast.success(list.length === 1 ? `Exported “${list[0].name}”` : `Exported ${n} task(s)`);
     } catch (e) {
       toast.error(errorText(e));
     }
@@ -67,6 +111,11 @@ export function Tasks() {
         description="Everything this PC does on its own. Turn a task off to keep it without running it."
         actions={
           <>
+            {deleted.length > 0 && (
+              <Button variant="ghost" icon={<ArchiveRestore className="size-4" />} onClick={() => setShowDeleted(true)}>
+                Recently deleted
+              </Button>
+            )}
             <Button icon={<Upload className="size-4" />} onClick={importTasksFlow}>
               Import
             </Button>
@@ -92,7 +141,7 @@ export function Tasks() {
                 key={key}
                 role="tab"
                 aria-selected={filter === key}
-                onClick={() => setParams(key === "all" ? {} : { filter: key })}
+                onClick={() => go({ filter: key })}
                 className={clsx(
                   "rounded-full border px-3 py-1 text-[12.5px] font-medium transition-colors",
                   filter === key ? "border-ink bg-ink text-panel" : "border-line bg-panel text-ink-2 hover:border-line-strong hover:text-ink",
@@ -102,11 +151,71 @@ export function Tasks() {
               </button>
             ))}
           </div>
-          <div className="relative ml-auto w-64">
+          <label className="ml-auto flex items-center gap-2 text-[12.5px] whitespace-nowrap text-ink-2">
+            Sort by
+            <Select
+              className="w-36 !py-1.5"
+              value={sort}
+              onChange={(e) => {
+                setSort(e.target.value as Sort);
+                localStorage.setItem("tasks-sort", e.target.value);
+              }}
+            >
+              {SORTS.map(([key, label]) => (
+                <option key={key} value={key}>
+                  {label}
+                </option>
+              ))}
+            </Select>
+          </label>
+          <div className="relative w-56">
             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-3" />
-            <input className="field-input pl-9" placeholder="Search tasks" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <input className="field-input pl-9" placeholder="Search tasks" aria-label="Search tasks" value={query} onChange={(e) => setQuery(e.target.value)} />
           </div>
         </div>
+
+        {tags.length > 0 && (
+          <div className="mb-4 flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by tag">
+            <TagIcon className="me-1 size-3.5 text-ink-3" />
+            {tags.map((t) => (
+              <button
+                key={t}
+                aria-pressed={tag === t}
+                onClick={() => go({ tag: tag === t ? null : t })}
+                className={clsx(
+                  "rounded border px-2 py-0.5 text-[12.5px] transition-colors",
+                  tag === t ? "border-signal bg-signal-soft text-signal-text" : "border-line bg-panel text-ink-2 hover:border-line-strong hover:text-ink",
+                )}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {selected.length > 0 && (
+          <div className="sticky top-2 z-20 mb-3 flex flex-wrap items-center gap-2 rounded-[10px] border border-signal bg-panel px-4 py-2 shadow-pop" role="toolbar" aria-label="Change the selected tasks">
+            <span className="me-2 text-[13px] font-semibold">{`${selected.length} selected`}</span>
+            <Button size="sm" onClick={() => change(selected, `Turned on ${selected.length} task(s)`, (t) => api.setTaskEnabled(t.id, true))}>
+              Turn on
+            </Button>
+            <Button size="sm" onClick={() => change(selected, `Turned off ${selected.length} task(s)`, (t) => api.setTaskEnabled(t.id, false))}>
+              Turn off
+            </Button>
+            <Button size="sm" onClick={() => setTagging(true)}>
+              Tags
+            </Button>
+            <Button size="sm" onClick={() => exportTasks(selected)}>
+              Export
+            </Button>
+            <Button size="sm" variant="danger" onClick={() => actions.remove.mutate(selected, { onSuccess: () => setPicked(new Set()) })}>
+              Delete
+            </Button>
+            <Button size="sm" variant="ghost" className="ms-auto" onClick={() => setPicked(new Set())}>
+              Clear selection
+            </Button>
+          </div>
+        )}
 
         <Panel>
           {!isLoading && shown.length === 0 ? (
@@ -128,7 +237,8 @@ export function Tasks() {
           ) : (
             <table className="w-full table-fixed text-[13px]">
               <colgroup>
-                <col className="w-[68px]" />
+                <col className="w-[44px]" />
+                <col className="w-[54px]" />
                 <col />
                 <col className="w-[26%]" />
                 <col className="w-[130px]" />
@@ -137,7 +247,19 @@ export function Tasks() {
               </colgroup>
               <thead>
                 <tr className="border-b border-line text-left text-[12px] text-ink-2">
-                  <th className="py-2.5 pl-5 font-medium">
+                  <th className="py-2.5 pl-5">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all"
+                      className="size-4 align-middle accent-[var(--signal)]"
+                      checked={shown.length > 0 && selected.length === shown.length}
+                      ref={(el) => {
+                        if (el) el.indeterminate = selected.length > 0 && selected.length < shown.length;
+                      }}
+                      onChange={(e) => pick(shown.map((t) => t.id), e.target.checked)}
+                    />
+                  </th>
+                  <th className="py-2.5 font-medium">
                     <span className="sr-only">On</span>
                   </th>
                   <th className="py-2.5 font-medium">Task</th>
@@ -154,6 +276,9 @@ export function Tasks() {
                   return (
                     <tr key={t.id} className={clsx("group hover:bg-sunken/60", !t.enabled && "text-ink-2")}>
                       <td className="py-3 pl-5 align-top">
+                        <input type="checkbox" aria-label={`Select “${t.name}”`} className="mt-0.5 size-4 accent-[var(--signal)]" checked={picked.has(t.id)} onChange={(e) => pick([t.id], e.target.checked)} />
+                      </td>
+                      <td className="py-3 align-top">
                         <Switch
                           checked={t.enabled}
                           disabled={!!t.loadError && !t.enabled}
@@ -179,6 +304,11 @@ export function Tasks() {
                                 </Tag>
                               )}
                               <Tag>{t.steps.length} step{t.steps.length === 1 ? "" : "s"}</Tag>
+                              {t.tags?.map((x) => (
+                                <span key={x} className="rounded border border-line px-1.5 py-px text-[11.5px] text-ink-2">
+                                  {x}
+                                </span>
+                              ))}
                             </>
                           )}
                         </div>
@@ -213,7 +343,7 @@ export function Tasks() {
                             <div className="text-[12px] text-ink-3">{relative(t.nextRunAt)}</div>
                           </div>
                         ) : (
-                          <span className="text-ink-3">{t.enabled ? (t.triggers.some((x) => !["once", "interval", "daily", "weekly", "monthly", "yearly", "cron"].includes(x.type)) ? "On event" : "—") : "Off"}</span>
+                          <span className="text-ink-3">{t.enabled ? (t.triggers.some((x) => !TIME_TRIGGERS.includes(x.type)) ? "On event" : "—") : "Off"}</span>
                         )}
                       </td>
                       <td className="py-3 pr-3 align-top">
@@ -229,8 +359,8 @@ export function Tasks() {
                               pending && { label: "Review and approve", icon: <ShieldCheck />, onSelect: () => setToApprove(t) },
                               { label: "Open in workflow builder", icon: <Workflow />, onSelect: () => navigate(`/workflows/${t.id}`) },
                               { label: "Duplicate", icon: <CopyPlus />, onSelect: () => actions.duplicate.mutate(t) },
-                              { label: "Export", icon: <Download />, onSelect: () => exportOne(t) },
-                              { label: "Delete", icon: <Trash2 />, tone: "danger", onSelect: () => setToDelete(t) },
+                              { label: "Export", icon: <Download />, onSelect: () => exportTasks([t]) },
+                              { label: "Delete", icon: <Trash2 />, tone: "danger", onSelect: () => actions.remove.mutate([t]) },
                             ]}
                           />
                         </div>
@@ -244,18 +374,8 @@ export function Tasks() {
         </Panel>
       </div>
 
-      <ConfirmDialog
-        open={!!toDelete}
-        title={`Delete “${toDelete?.name}”?`}
-        confirmLabel="Delete task"
-        onClose={() => setToDelete(null)}
-        onConfirm={() => {
-          if (toDelete) actions.remove.mutate(toDelete);
-          setToDelete(null);
-        }}
-      >
-        The task and its schedule are removed. Its past runs stay in Execution history.
-      </ConfirmDialog>
+      <DeletedTasksDialog open={showDeleted} onClose={() => setShowDeleted(false)} />
+      <BulkTags open={tagging} onClose={() => setTagging(false)} selected={selected} all={tags} apply={change} />
 
       <Modal
         open={!!toApprove}
@@ -281,5 +401,67 @@ export function Tasks() {
         {toApprove && <ApprovalReview task={toApprove} allTasks={tasks} />}
       </Modal>
     </Page>
+  );
+}
+
+/** Add a tag to the selected tasks, or take one away. */
+function BulkTags({
+  open,
+  onClose,
+  selected,
+  all,
+  apply,
+}: {
+  open: boolean;
+  onClose: () => void;
+  selected: Task[];
+  all: string[];
+  apply: (list: Task[], done: string, work: (t: Task) => Promise<unknown>) => void;
+}) {
+  const [name, setName] = useState("");
+  const has = (t: Task, tag: string) => !!t.tags?.some((x) => x.toLowerCase() === tag.toLowerCase());
+  const set = (tag: string, on: boolean) => {
+    const list = selected.filter((t) => has(t, tag) !== on);
+    apply(list, on ? `Added “${tag}” to ${list.length} task(s)` : `Removed “${tag}” from ${list.length} task(s)`, (t) => api.setTaskTag(t.id, tag, on));
+  };
+  return (
+    <Modal open={open} onClose={onClose} title="Tags" width={440} footer={<Button onClick={onClose}>Done</Button>}>
+      <form
+        className="mb-4 flex items-end gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (name.trim()) set(name.trim(), true);
+          setName("");
+        }}
+      >
+        <Field label="New tag" className="flex-1" htmlFor="bulk-tag">
+          <Input id="bulk-tag" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} placeholder="Work" />
+        </Field>
+        <Button type="submit" variant="primary" disabled={!name.trim()}>
+          Add
+        </Button>
+      </form>
+      <ul className="space-y-1">
+        {all.map((tag) => {
+          const n = selected.filter((t) => has(t, tag)).length;
+          return (
+            <li key={tag}>
+              <label className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-[13px] hover:bg-sunken">
+                <input
+                  type="checkbox"
+                  className="size-4 accent-[var(--signal)]"
+                  checked={n > 0 && n === selected.length}
+                  ref={(el) => {
+                    if (el) el.indeterminate = n > 0 && n < selected.length;
+                  }}
+                  onChange={(e) => set(tag, e.target.checked)}
+                />
+                {tag}
+              </label>
+            </li>
+          );
+        })}
+      </ul>
+    </Modal>
   );
 }

@@ -1,8 +1,9 @@
 import { listen } from "@tauri-apps/api/event";
-import { useEffect } from "react";
-import { HashRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Outlet, RouterProvider, createHashRouter, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Toaster } from "sonner";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { ImportReportDialog } from "./components/ImportReport";
 import { Sidebar } from "./components/Sidebar";
 import { useEngineEvents, useSettings } from "./lib/queries";
 import { ActionLibrary } from "./pages/ActionLibrary";
@@ -41,45 +42,64 @@ function NavigateListener() {
   return null;
 }
 
-/** A page that fails to render shows an error in place; the sidebar keeps working and navigating away recovers. */
-function PageRoutes() {
-  const { pathname } = useLocation();
-  return (
-    <ErrorBoundary scope="page" resetKey={pathname}>
-      <Routes>
-        <Route path="/" element={<Dashboard />} />
-        <Route path="/tasks" element={<Tasks />} />
-        <Route path="/create" element={<TaskEditor />} />
-        <Route path="/tasks/:id/edit" element={<TaskEditor />} />
-        <Route path="/actions" element={<ActionLibrary />} />
-        <Route path="/workflows" element={<WorkflowBuilder />} />
-        <Route path="/workflows/:id" element={<WorkflowBuilder />} />
-        <Route path="/triggers" element={<Triggers />} />
-        <Route path="/history" element={<History />} />
-        <Route path="/settings" element={<SettingsPage />} />
-      </Routes>
-    </ErrorBoundary>
-  );
+/** A different task is a different editor, so nothing of the previous one is left behind. */
+function EditTask() {
+  const { id } = useParams();
+  return <TaskEditor key={id} />;
 }
 
-export default function App() {
+function Workflows() {
+  const { id } = useParams();
+  return <WorkflowBuilder key={id ?? ""} />;
+}
+
+function Shell() {
+  const { pathname } = useLocation();
   useEngineEvents();
   useTheme();
   return (
-    <HashRouter>
+    <>
       <NavigateListener />
       <div className="flex h-full">
         <Sidebar />
         <main className="min-w-0 flex-1 overflow-y-auto bg-surface">
-          <PageRoutes />
+          {/* A page that fails to render shows an error in place; the sidebar keeps working and navigating away recovers. */}
+          <ErrorBoundary scope="page" resetKey={pathname}>
+            <Outlet />
+          </ErrorBoundary>
         </main>
       </div>
+      <ImportReportDialog />
       <Toaster
         position="bottom-right"
         toastOptions={{
           style: { background: "var(--panel)", color: "var(--ink)", border: "1px solid var(--line)", fontFamily: "var(--font-sans)" },
         }}
       />
-    </HashRouter>
+    </>
   );
+}
+
+export const createRouter = () =>
+  createHashRouter([
+    {
+      element: <Shell />,
+      children: [
+        { path: "/", element: <Dashboard /> },
+        { path: "/tasks", element: <Tasks /> },
+        { path: "/create", element: <TaskEditor key="new" /> },
+        { path: "/tasks/:id/edit", element: <EditTask /> },
+        { path: "/actions", element: <ActionLibrary /> },
+        { path: "/workflows", element: <Workflows /> },
+        { path: "/workflows/:id", element: <Workflows /> },
+        { path: "/triggers", element: <Triggers /> },
+        { path: "/history", element: <History /> },
+        { path: "/settings", element: <SettingsPage /> },
+      ],
+    },
+  ]);
+
+export default function App() {
+  const [router] = useState(createRouter);
+  return <RouterProvider router={router} />;
 }

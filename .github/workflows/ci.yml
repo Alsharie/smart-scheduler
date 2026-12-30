@@ -1,4 +1,4 @@
-# Checks every push to main and every pull request: the UI type-checks and builds,
+# Checks every push to main and every pull request: the UI type-checks, builds and passes its tests,
 # the Rust code is formatted and lint-free, and the engine tests pass on Windows.
 name: CI
 
@@ -40,6 +40,9 @@ jobs:
       # Type-checks the UI and builds dist/, which the Tauri crate embeds.
       - name: Build UI
         run: npm run build
+
+      - name: UI tests
+        run: npm test
 
       - name: Rust formatting
         run: cargo fmt --all --check

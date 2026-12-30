@@ -2,6 +2,8 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { Download, FileText, FolderOpen, KeyRound, Plus, Trash2, Upload, X } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { toast } from "sonner";
+import { DaysOffEditor } from "../components/DaysOff";
+import { showSkipped } from "../components/ImportReport";
 import { Page, PageHeader } from "../components/PageHeader";
 import { UpdatesSection } from "../components/UpdatesSection";
 import { Button, ConfirmDialog, IconButton, Input, Modal, NumberInput, Panel, Segmented, SettingRow, Switch } from "../components/ui";
@@ -16,9 +18,11 @@ export async function importTasksFlow() {
   const path = await open({ multiple: false, filters: FILE_FILTER });
   if (typeof path !== "string") return;
   try {
-    const n = await api.importTasks(path);
+    const report = await api.importTasks(path);
     queryClient.invalidateQueries({ queryKey: keys.tasks });
-    toast.success(`Imported ${n} task(s). They're off until you review and approve them.`);
+    if (report.count) toast.success(`Imported ${report.count} task(s). They're off until you review and approve them.`);
+    else if (!report.skipped.length) toast.info("This file has no tasks in it.");
+    showSkipped("Some tasks weren't imported", report);
   } catch (e) {
     toast.error(errorText(e));
   }
@@ -96,9 +100,10 @@ export function SettingsPage() {
   const restore = async () => {
     if (!confirmRestore) return;
     try {
-      const n = await api.restore(confirmRestore);
+      const report = await api.restore(confirmRestore);
       queryClient.invalidateQueries();
-      toast.success(`Restored ${n} task(s). Review and approve them to run.`);
+      toast.success(`Restored ${report.count} task(s). Review and approve them to run.`);
+      showSkipped("Some tasks weren't restored", report);
     } catch (e) {
       toast.error(errorText(e));
     } finally {
@@ -135,7 +140,7 @@ export function SettingsPage() {
         </Section>
 
         <Section title="Notifications">
-          <SettingRow title="When a run fails">
+          <SettingRow title="When a run fails" description="Also when only some of its steps fail.">
             <Switch checked={s.notifyOnFailure} label="Notify when a run fails" onChange={(notifyOnFailure) => update({ notifyOnFailure })} />
           </SettingRow>
           <SettingRow title="When a run succeeds" description="Can get noisy for frequent tasks.">
@@ -143,12 +148,18 @@ export function SettingsPage() {
           </SettingRow>
         </Section>
 
+        <Section title="My days off" description="Holidays and vacations. Tasks set to “Skip my days off” don't run on them.">
+          <div className="py-3.5">
+            <DaysOffEditor value={s.daysOff} onChange={(daysOff) => update({ daysOff })} />
+          </div>
+        </Section>
+
         <Section title="Defaults for new tasks">
           <SettingRow title="Retry a failing step">
             <div className="flex items-center gap-2">
-              <NumberInput className="w-24" min={0} max={10} suffix="×" value={s.defaultRetryCount} onChange={(defaultRetryCount) => update({ defaultRetryCount })} />
+              <NumberInput className="w-24" min={0} max={10} suffix="×" aria-label="How often to retry" value={s.defaultRetryCount} onChange={(defaultRetryCount) => update({ defaultRetryCount })} />
               <span className="text-[13px] text-ink-2">every</span>
-              <NumberInput className="w-28" min={1} suffix="sec" value={s.defaultRetryDelaySecs} onChange={(defaultRetryDelaySecs) => update({ defaultRetryDelaySecs })} />
+              <NumberInput className="w-28" min={1} suffix="sec" aria-label="Seconds between retries" value={s.defaultRetryDelaySecs} onChange={(defaultRetryDelaySecs) => update({ defaultRetryDelaySecs })} />
             </div>
           </SettingRow>
           <SettingRow title="Run missed schedules" description="Catch up once after the computer was off or asleep.">
@@ -184,7 +195,7 @@ export function SettingsPage() {
                   setNewService("");
                 }}
               >
-                <Input mono className="h-8 w-44 py-1" placeholder="Service name" value={newService} onChange={(e) => setNewService(e.target.value)} />
+                <Input mono className="h-8 w-44 py-1" placeholder="Service name" aria-label="Service name" value={newService} onChange={(e) => setNewService(e.target.value)} />
                 <Button size="sm" type="submit" icon={<Plus className="size-3.5" />}>
                   Add
                 </Button>
@@ -224,7 +235,7 @@ export function SettingsPage() {
 
         <Section title="Data" description={info ? `Stored in ${info.dataDir}` : undefined}>
           <SettingRow title="Keep history for" description="Older runs and logs are removed automatically. 0 keeps everything.">
-            <NumberInput className="w-32" suffix="days" value={s.logRetentionDays} onChange={(logRetentionDays) => update({ logRetentionDays })} />
+            <NumberInput className="w-32" suffix="days" aria-label="Days to keep history" value={s.logRetentionDays} onChange={(logRetentionDays) => update({ logRetentionDays })} />
           </SettingRow>
           <SettingRow title="Export and import tasks" description="Move tasks to another PC. Imported tasks arrive turned off and need your approval.">
             <div className="flex gap-2">
@@ -281,7 +292,8 @@ export function SettingsPage() {
         onClose={() => setConfirmRestore(null)}
         onConfirm={restore}
       >
-        Your current tasks are replaced by the ones in the backup, and your settings are restored. Restored tasks need your approval before they run.
+        Your current tasks are replaced by the ones in the backup, and your settings are restored. Restored tasks need your approval before they run. The
+        tasks you have now can still be brought back from “Recently deleted” for 30 days.
       </ConfirmDialog>
     </Page>
   );

@@ -1,6 +1,6 @@
 // Helpers for step lists that contain blocks (If / otherwise, For each) with
 // their own nested step lists.
-import type { Action, Step } from "./types";
+import type { Action, Step, Task } from "./types";
 
 export interface Lane {
   key: "thenSteps" | "elseSteps" | "steps";
@@ -111,9 +111,5 @@ export function executableSignature(steps: Step[]): string {
   return JSON.stringify(canon(steps));
 }
 
-/** Names changed anywhere in the tree (names don't need approval but must be saved). */
-export function namesSignature(steps: Step[]): string {
-  return allSteps(steps)
-    .map((s) => `${s.id}:${s.name}`)
-    .join("|");
-}
+/** Everything about a task that needs approval. */
+export const taskSignature = (t: Task): string => executableSignature(t.steps) + executableSignature(t.onFailure ?? []);

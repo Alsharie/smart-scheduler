@@ -28,6 +28,12 @@ export function formatClock(iso: string): string {
   return new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 
+/** "YYYY-MM-DD" → localized day. */
+export function formatDay(day: string, withYear = true): string {
+  const [y, m, d] = day.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, { day: "numeric", month: "short", year: withYear ? "numeric" : undefined });
+}
+
 const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
 
 export function relative(iso: string | null | undefined, now = Date.now()): string {

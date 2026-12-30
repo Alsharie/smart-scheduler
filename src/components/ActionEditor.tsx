@@ -701,12 +701,15 @@ export function StepEditor({
   onChange,
   currentTaskId,
   steps = [],
+  forFailure,
 }: {
   step: Step;
   onChange: (s: Step) => void;
   currentTaskId?: string;
   /** The whole workflow (the step may be nested inside a block). */
   steps?: Step[];
+  /** One of the "If it fails" steps: numbered results belong to the task's own steps. */
+  forFailure?: boolean;
 }) {
   const meta = actionMeta(step.action);
   const index = topLevelIndex(steps, step.id);
@@ -716,8 +719,8 @@ export function StepEditor({
       <Field label="Step name" hint="Optional. Shown in logs instead of the action description.">
         <Input value={step.name} onChange={(e) => onChange({ ...step, name: e.target.value })} placeholder={meta.label} />
       </Field>
-      <ActionFields action={step.action} onChange={(action) => onChange({ ...step, action })} currentTaskId={currentTaskId} earlier={steps.slice(0, Math.max(index, 0))} />
-      <EarlierResults step={step} index={index} steps={steps} inLoop={inLoop} />
+      <ActionFields action={step.action} onChange={(action) => onChange({ ...step, action })} currentTaskId={currentTaskId} earlier={forFailure ? [] : steps.slice(0, Math.max(index, 0))} />
+      {!forFailure && <EarlierResults step={step} index={index} steps={steps} inLoop={inLoop} />}
       <div className="border-t border-line pt-4">
         <ConditionEditor condition={step.condition} onChange={(condition) => onChange({ ...step, condition })} />
       </div>

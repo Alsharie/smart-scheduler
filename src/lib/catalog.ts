@@ -440,6 +440,7 @@ export const TRIGGERS: Record<TriggerType, TriggerMeta> = {
   daily: { label: "Daily", icon: Clock, kind: "time", make: () => ({ type: "daily", time: "09:00:00" }) },
   weekly: { label: "On days of the week", icon: CalendarDays, kind: "time", make: () => ({ type: "weekly", days: [1, 2, 3, 4, 5], time: "09:00:00" }) },
   monthly: { label: "Monthly", icon: CalendarRange, kind: "time", make: () => ({ type: "monthly", day: 1, time: "09:00:00" }) },
+  monthlyWeekday: { label: "Monthly, on a weekday", icon: CalendarRange, kind: "time", make: () => ({ type: "monthlyWeekday", week: 1, weekday: 1, time: "09:00:00" }) },
   yearly: { label: "Yearly", icon: CalendarRange, kind: "time", make: () => ({ type: "yearly", month: 1, day: 1, time: "09:00:00" }) },
   cron: { label: "Custom (cron)", icon: Timer, kind: "time", make: () => ({ type: "cron", expression: "0 9 * * 1-5" }) },
   startup: { label: "At system startup", icon: Power, kind: "event", make: () => ({ type: "startup", delaySecs: 0 }) },
@@ -465,10 +466,18 @@ export const TRIGGERS: Record<TriggerType, TriggerMeta> = {
   },
 };
 
-export const TIME_TRIGGERS: TriggerType[] = ["once", "interval", "daily", "weekly", "monthly", "yearly", "cron"];
+export const TIME_TRIGGERS: TriggerType[] = ["once", "interval", "daily", "weekly", "monthly", "monthlyWeekday", "yearly", "cron"];
 export const EVENT_TRIGGERS: TriggerType[] = ["hotkey", "startup", "logon", "session", "drive", "network", "power", "processStarted", "processStopped", "fileChanged", "systemCondition"];
 
 export const DAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+export const DAY_LONG = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+export const WEEK_OF_MONTH: [number, string][] = [
+  [1, "First"],
+  [2, "Second"],
+  [3, "Third"],
+  [4, "Fourth"],
+  [-1, "Last"],
+];
 export const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 function daysText(days: number[]): string {
@@ -485,6 +494,8 @@ const ordinal = (n: number) => {
   return n + (s[(v - 20) % 10] || s[v] || s[0]);
 };
 
+const timesText = (t: { time: string; moreTimes?: string[] }) => [t.time, ...(t.moreTimes ?? [])].sort().map(formatTime).join(", ");
+
 const metricText = {
   cpuPercent: "CPU usage",
   memoryPercent: "Memory usage",
@@ -499,11 +510,17 @@ export function describeTrigger(t: Trigger): string {
     case "interval":
       return `Every ${t.every} ${t.every === 1 ? t.unit.slice(0, -1) : t.unit}`;
     case "daily":
-      return `Every day at ${formatTime(t.time)}`;
-    case "weekly":
-      return `${daysText(t.days)[0].toUpperCase()}${daysText(t.days).slice(1)} at ${formatTime(t.time)}`;
+      return `Every day at ${timesText(t)}`;
+    case "weekly": {
+      const days = daysText(t.days);
+      const text = `${days.charAt(0).toUpperCase()}${days.slice(1)} at ${timesText(t)}`;
+      const every = t.every ?? 1;
+      return every === 1 ? text : every === 2 ? `${text}, every second week` : `${text}, every ${every} weeks`;
+    }
     case "monthly":
       return `Monthly on the ${t.day === -1 ? "last day" : ordinal(t.day)} at ${formatTime(t.time)}`;
+    case "monthlyWeekday":
+      return `${WEEK_OF_MONTH.find(([w]) => w === t.week)?.[1]} ${DAY_LONG[t.weekday]} of the month at ${formatTime(t.time)}`;
     case "yearly":
       return `Every ${MONTHS[t.month - 1]} ${t.day} at ${formatTime(t.time)}`;
     case "cron":

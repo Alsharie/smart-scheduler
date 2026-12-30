@@ -356,7 +356,7 @@ pub fn run() {
                 }
                 return;
             }
-            if label == picker::LABEL {
+            if label == picker::LABEL || label == picker::RECORDER {
                 if let WindowEvent::CloseRequested { .. } = event {
                     picker::cancel();
                 }
@@ -396,6 +396,11 @@ pub fn run() {
             commands::save_task,
             commands::approve_task,
             commands::delete_task,
+            commands::undelete_task,
+            commands::list_deleted_tasks,
+            commands::purge_task,
+            commands::set_task_tag,
+            commands::export_history,
             commands::set_task_enabled,
             commands::duplicate_task,
             commands::run_task_now,
@@ -435,6 +440,8 @@ pub fn run() {
             commands::answer_prompt,
             commands::pending_prompts,
             commands::pick_target,
+            commands::record_steps,
+            commands::finish_recording,
             commands::hide_launcher,
             commands::open_main,
         ])

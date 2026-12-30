@@ -6,6 +6,7 @@ import App from "./App";
 import { ErrorBoundary, installGlobalErrorLogging } from "./components/ErrorBoundary";
 import { LauncherWindow } from "./windows/Launcher";
 import { PickerWindow } from "./windows/Picker";
+import { RecorderWindow } from "./windows/Recorder";
 import { PromptWindow } from "./windows/Prompt";
 import { queryClient } from "./lib/queries";
 import "./styles.css";
@@ -34,6 +35,8 @@ const root =
     <LauncherWindow />
   ) : label === "picker" ? (
     <PickerWindow />
+  ) : label === "recorder" ? (
+    <RecorderWindow />
   ) : label.startsWith("prompt-") ? (
     <PromptWindow id={label.slice("prompt-".length)} />
   ) : (

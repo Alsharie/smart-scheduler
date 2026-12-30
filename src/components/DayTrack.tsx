@@ -38,7 +38,7 @@ export function DayTrack({ tasks, runs }: { tasks: Task[]; runs: Run[] }) {
     queryKey: ["daytrack", scheduled.map((t) => `${t.id}:${t.updatedAt}:${t.nextRunAt}`).join("|")],
     queryFn: async () => {
       const entries = await Promise.all(
-        scheduled.map(async (t) => [t.id, (await api.previewSchedule(t.triggers, 48)).map((s) => new Date(s).getTime())] as const),
+        scheduled.map(async (t) => [t.id, (await api.previewSchedule(t.triggers, t.options, 48)).map((s) => new Date(s).getTime())] as const),
       );
       return new Map(entries);
     },

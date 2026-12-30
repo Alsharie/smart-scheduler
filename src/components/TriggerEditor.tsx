@@ -1,13 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
 import clsx from "clsx";
-import { Plus, Trash2 } from "lucide-react";
+import { Plus, Trash2, X } from "lucide-react";
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { api } from "../lib/api";
-import { DAY_SHORT, EVENT_TRIGGERS, MONTHS, TIME_TRIGGERS, TRIGGERS, describeTrigger } from "../lib/catalog";
-import { formatDateTime, fromDateTimeInput, fromTimeInput, relative, toDateTimeInput, toTimeInput } from "../lib/format";
-import type { Trigger, TriggerType } from "../lib/types";
+import { DAY_LONG, DAY_SHORT, EVENT_TRIGGERS, MONTHS, TIME_TRIGGERS, TRIGGERS, WEEK_OF_MONTH, describeTrigger } from "../lib/catalog";
+import { formatDateTime, fromDateTimeInput, fromTimeInput, localNow, relative, toDateTimeInput, toTimeInput } from "../lib/format";
+import { useSettings } from "../lib/queries";
+import type { TaskOptions, Trigger, TriggerType } from "../lib/types";
+import { DaysOffEditor, describeDayOff } from "./DaysOff";
 import { PathInput } from "./PathInput";
-import { Checkbox, Field, IconButton, Input, NumberInput, Select } from "./ui";
+import { Checkbox, Field, IconButton, Input, NumberInput, Panel, Select, SettingRow, Switch } from "./ui";
 
 export function DayPicker({ days, onChange }: { days: number[]; onChange: (d: number[]) => void }) {
   return (
@@ -93,6 +96,38 @@ export function HotkeyInput({ value, onChange }: { value: string; onChange: (v: 
   );
 }
 
+/** One or more times on the same day. */
+function TimesInput({ time, moreTimes = [], onChange }: { time: string; moreTimes?: string[]; onChange: (t: { time: string; moreTimes: string[] }) => void }) {
+  const all = [time, ...moreTimes];
+  const set = (next: string[]) => onChange({ time: next[0], moreTimes: next.slice(1) });
+  return (
+    <Field label={all.length > 1 ? "Times" : "Time"}>
+      <div className="flex flex-wrap items-center gap-2">
+        {all.map((t, i) => (
+          <div key={i} className="flex items-center">
+            <Input type="time" className="w-32" aria-label={`Time ${i + 1}`} value={toTimeInput(t)} onChange={(e) => e.target.value && set(all.map((x, j) => (j === i ? fromTimeInput(e.target.value) : x)))} />
+            {all.length > 1 && (
+              <IconButton label={`Remove time ${i + 1}`} onClick={() => set(all.filter((_, j) => j !== i))}>
+                <X className="size-3.5" />
+              </IconButton>
+            )}
+          </div>
+        ))}
+        <button type="button" className="inline-flex h-9 items-center gap-1 px-1.5 text-[12.5px] font-medium text-ink-2 hover:text-ink" onClick={() => set([...all, later(all[all.length - 1])])}>
+          <Plus className="size-3.5" />
+          Add a time
+        </button>
+      </div>
+    </Field>
+  );
+}
+
+/** An hour after this time, on the same day. */
+function later(time: string): string {
+  const [h, m] = time.split(":").map(Number);
+  return `${String(h < 23 ? h + 1 : 0).padStart(2, "0")}:${String(m).padStart(2, "0")}:00`;
+}
+
 /** Fields for one trigger. */
 export function TriggerFields({ trigger, onChange }: { trigger: Trigger; onChange: (t: Trigger) => void }) {
   const set = (patch: Partial<Trigger>) => onChange({ ...trigger, ...patch } as Trigger);
@@ -123,9 +158,7 @@ export function TriggerFields({ trigger, onChange }: { trigger: Trigger; onChang
       );
     case "daily":
       return (
-        <Field label="Time" className="w-40">
-          <Input type="time" value={toTimeInput(trigger.time)} onChange={(e) => set({ time: fromTimeInput(e.target.value) })} />
-        </Field>
+        <TimesInput time={trigger.time} moreTimes={trigger.moreTimes} onChange={set} />
       );
     case "weekly":
       return (
@@ -133,9 +166,22 @@ export function TriggerFields({ trigger, onChange }: { trigger: Trigger; onChang
           <Field label="Days">
             <DayPicker days={trigger.days} onChange={(days) => set({ days })} />
           </Field>
-          <Field label="Time" className="w-40">
-            <Input type="time" value={toTimeInput(trigger.time)} onChange={(e) => set({ time: fromTimeInput(e.target.value) })} />
+          <TimesInput time={trigger.time} moreTimes={trigger.moreTimes} onChange={set} />
+          <Field label="Repeat every" className="w-32">
+            <NumberInput
+              min={1}
+              max={52}
+              suffix="weeks"
+              aria-label="Repeat every so many weeks"
+              value={trigger.every ?? 1}
+              onChange={(every) => set({ every, startsOn: every > 1 ? (trigger.startsOn ?? localNow().slice(0, 10)) : null })}
+            />
           </Field>
+          {(trigger.every ?? 1) > 1 && (
+            <Field label="Starting in the week of" className="w-44">
+              <Input type="date" value={trigger.startsOn ?? ""} onChange={(e) => e.target.value && set({ startsOn: e.target.value })} />
+            </Field>
+          )}
         </div>
       );
     case "monthly":
@@ -149,6 +195,32 @@ export function TriggerFields({ trigger, onChange }: { trigger: Trigger; onChang
                 </option>
               ))}
               <option value={-1}>Last day</option>
+            </Select>
+          </Field>
+          <Field label="Time" className="w-40">
+            <Input type="time" value={toTimeInput(trigger.time)} onChange={(e) => set({ time: fromTimeInput(e.target.value) })} />
+          </Field>
+        </div>
+      );
+    case "monthlyWeekday":
+      return (
+        <div className="flex flex-wrap items-end gap-4">
+          <Field label="Which one" className="w-36">
+            <Select value={trigger.week} onChange={(e) => set({ week: Number(e.target.value) })}>
+              {WEEK_OF_MONTH.map(([w, label]) => (
+                <option key={w} value={w}>
+                  {label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Day" className="w-40">
+            <Select value={trigger.weekday} onChange={(e) => set({ weekday: Number(e.target.value) })}>
+              {[1, 2, 3, 4, 5, 6, 0].map((d) => (
+                <option key={d} value={d}>
+                  {DAY_LONG[d]}
+                </option>
+              ))}
             </Select>
           </Field>
           <Field label="Time" className="w-40">
@@ -368,11 +440,11 @@ function TriggerTypeSelect({ value, onChange }: { value: TriggerType; onChange: 
 }
 
 /** Editable list of triggers with a live preview of upcoming runs. */
-export function TriggerList({ triggers, onChange }: { triggers: Trigger[]; onChange: (t: Trigger[]) => void }) {
+export function TriggerList({ triggers, options, onChange }: { triggers: Trigger[]; options: TaskOptions; onChange: (t: Trigger[]) => void }) {
   const [adding, setAdding] = useState<TriggerType>("daily");
   const { data: preview = [] } = useQuery({
-    queryKey: ["preview", JSON.stringify(triggers)],
-    queryFn: () => api.previewSchedule(triggers, 5),
+    queryKey: ["preview", JSON.stringify([triggers, options.endsOn, options.skipDaysOff, options.skipDates])],
+    queryFn: () => api.previewSchedule(triggers, options, 5),
     enabled: triggers.some((t) => TIME_TRIGGERS.includes(t.type)),
   });
 
@@ -424,5 +496,51 @@ export function TriggerList({ triggers, onChange }: { triggers: Trigger[]; onCha
         </div>
       )}
     </div>
+  );
+}
+
+/** Days on which the task doesn't run on its own, whatever its triggers say. */
+export function ScheduleLimits({ options, onChange }: { options: TaskOptions; onChange: (o: TaskOptions) => void }) {
+  const { data: settings } = useSettings();
+  const daysOff = settings?.daysOff ?? [];
+  const set = (patch: Partial<TaskOptions>) => onChange({ ...options, ...patch });
+  return (
+    <section>
+      <h3 className="mb-2 text-[14px]">Days it doesn't run</h3>
+      <Panel className="divide-y divide-line px-5 py-1">
+        <SettingRow
+          title="Skip my days off"
+          description={
+            daysOff.length ? (
+              <>
+                {daysOff.slice(0, 3).map((d) => d.name || describeDayOff(d)).join(", ")}
+                {daysOff.length > 3 && ` +${daysOff.length - 3}`}. <Link to="/settings" className="underline hover:text-ink">Change them in Settings</Link>
+              </>
+            ) : (
+              <>
+                You haven't added any yet. <Link to="/settings" className="underline hover:text-ink">Add holidays and vacations in Settings</Link>
+              </>
+            )
+          }
+        >
+          <Switch checked={!!options.skipDaysOff} label="Skip my days off" onChange={(skipDaysOff) => set({ skipDaysOff })} />
+        </SettingRow>
+        <SettingRow title="Last day" description="Optional. The task stops running on its own after this day.">
+          <div className="flex items-center gap-1">
+            <Input type="date" className="w-40" aria-label="Last day" value={options.endsOn ?? ""} onChange={(e) => set({ endsOn: e.target.value || null })} />
+            {options.endsOn && (
+              <IconButton label="Remove the last day" onClick={() => set({ endsOn: null })}>
+                <X className="size-4" />
+              </IconButton>
+            )}
+          </div>
+        </SettingRow>
+        <div className="py-3.5">
+          <div className="text-[13.5px] font-medium">Other days to skip</div>
+          <p className="mt-0.5 mb-3 text-[12.5px] text-ink-2">Only for this task.</p>
+          <DaysOffEditor value={options.skipDates ?? []} onChange={(skipDates) => set({ skipDates })} />
+        </div>
+      </Panel>
+    </section>
   );
 }

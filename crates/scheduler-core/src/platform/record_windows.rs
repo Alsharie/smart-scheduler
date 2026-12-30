@@ -172,6 +172,9 @@ struct Scene {
     when: Instant,
 }
 
+/// A button's picture, and the window it was cut from.
+type Look = (Picture, Arc<Scene>);
+
 /// What was under the pointer at some moment.
 struct Sample {
     at: POINT,
@@ -186,7 +189,7 @@ struct Check {
     launch: String,
     label: String,
     control: ControlTarget,
-    look: Option<(Picture, Arc<Scene>)>,
+    look: Option<Look>,
     /// What to do instead if the button can't be told apart.
     fallback: Action,
 }
@@ -354,7 +357,7 @@ pub fn record(stop: &dyn Fn() -> bool, progress: &mut dyn FnMut(usize, Option<&A
 /// Whether playback will find exactly the button that was clicked.
 fn judge(uia: &IUIAutomation, c: Check) -> Action {
     let Check { window, launch, label, mut control, look, fallback, .. } = c;
-    let alike = |(look, scene): &(Picture, Arc<Scene>)| {
+    let alike = |(look, scene): &Look| {
         let found = look.find_in(&scene.picture, picture::min_score(false));
         picture::contenders(found.into_iter().map(|m| (m, m.score)).collect()).len()
     };
@@ -530,7 +533,7 @@ impl Watch {
     }
 
     /// How to find what was clicked again, with its look if there is a picture.
-    fn recognise(&self, s: &Seen, at: POINT) -> Option<(ControlTarget, Option<(Picture, Arc<Scene>)>)> {
+    fn recognise(&self, s: &Seen, at: POINT) -> Option<(ControlTarget, Option<Look>)> {
         if s.is_page {
             return None;
         }

@@ -143,9 +143,10 @@ pub fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings)
 pub fn preview_schedule(
     state: State<AppState>,
     triggers: Vec<Trigger>,
+    options: Option<TaskOptions>,
     count: Option<usize>,
 ) -> Vec<chrono::DateTime<chrono::Utc>> {
-    state.engine.preview(&triggers, count.unwrap_or(5))
+    state.engine.preview(&triggers, &options.unwrap_or_default(), count.unwrap_or(5))
 }
 
 #[tauri::command]
@@ -171,7 +172,7 @@ fn write_json(path: &str, value: &impl Serialize) -> Res<()> {
 
 fn read_backup(path: &str) -> Res<BackupFile> {
     let raw = std::fs::read_to_string(path).map_err(|e| format!("Could not read {path}: {e}"))?;
-    serde_json::from_str(&raw).map_err(|e| format!("This file is not a valid Smart Scheduler file: {e}"))
+    BackupFile::parse(&raw).map_err(err)
 }
 
 #[tauri::command]
@@ -182,7 +183,7 @@ pub fn export_tasks(state: State<AppState>, path: String, ids: Option<Vec<String
 }
 
 #[tauri::command]
-pub fn import_tasks(state: State<AppState>, path: String) -> Res<usize> {
+pub fn import_tasks(state: State<AppState>, path: String) -> Res<ImportReport> {
     state.engine.import(read_backup(&path)?).map_err(err)
 }
 
@@ -194,13 +195,41 @@ pub fn backup(state: State<AppState>, path: String) -> Res<usize> {
 }
 
 #[tauri::command]
-pub fn restore(app: AppHandle, state: State<AppState>, path: String) -> Res<usize> {
+pub fn restore(app: AppHandle, state: State<AppState>, path: String) -> Res<ImportReport> {
     let file = read_backup(&path)?;
-    let n = state.engine.restore(file).map_err(err)?;
+    let report = state.engine.restore(file).map_err(err)?;
     let s = state.engine.settings();
     let _ = crate::sync_shortcuts_with(&app, Some(&s.emergency_hotkey), Some(&s.launcher_hotkey));
     let _ = crate::apply_autostart(&app, s.launch_at_login);
-    Ok(n)
+    Ok(report)
+}
+
+/// Save the runs matching the filter as a CSV table.
+#[tauri::command]
+pub async fn export_history(state: State<'_, AppState>, path: String, filter: RunFilter) -> Res<()> {
+    let csv = state.engine.history_csv(&filter).map_err(err)?;
+    std::fs::write(&path, csv).map_err(|e| format!("Could not write {path}: {e}"))
+}
+
+#[tauri::command]
+pub fn undelete_task(state: State<AppState>, id: String) -> Res<Task> {
+    state.engine.undelete_task(&id).map_err(err)
+}
+
+#[tauri::command]
+pub fn list_deleted_tasks(state: State<AppState>) -> Res<Vec<DeletedTask>> {
+    state.engine.list_deleted().map_err(err)
+}
+
+/// Remove a deleted task for good.
+#[tauri::command]
+pub fn purge_task(state: State<AppState>, id: String) -> Res<()> {
+    state.engine.purge_task(&id).map_err(err)
+}
+
+#[tauri::command]
+pub fn set_task_tag(state: State<AppState>, id: String, tag: String, on: bool) -> Res<()> {
+    state.engine.set_tag(&id, &tag, on).map_err(err)
 }
 
 #[tauri::command]
@@ -324,6 +353,17 @@ pub fn pending_prompts(state: State<AppState>) -> Vec<PromptRequest> {
 #[tauri::command]
 pub async fn pick_target(app: AppHandle) -> Res<Option<PickedTarget>> {
     tauri::async_runtime::spawn_blocking(move || crate::picker::run(&app)).await.map_err(err)?
+}
+
+/// Turn the user's own clicks and typing into steps. `None` when they cancel.
+#[tauri::command]
+pub async fn record_steps(app: AppHandle) -> Res<Option<scheduler_core::record::Recording>> {
+    tauri::async_runtime::spawn_blocking(move || crate::picker::record(&app)).await.map_err(err)?
+}
+
+#[tauri::command]
+pub fn finish_recording(keep: bool) {
+    crate::picker::finish_recording(keep);
 }
 
 #[tauri::command]

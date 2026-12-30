@@ -5,7 +5,7 @@
  * the UI can be reviewed without touching real scheduler data.
  */
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import type { Run, RunLog, Settings, Task } from "../lib/types";
+import type { DeletedTask, ImportReport, Recording, Run, RunLog, Settings, Task } from "../lib/types";
 
 const now = Date.now();
 const iso = (offsetMin: number) => new Date(now + offsetMin * 60_000).toISOString();
@@ -25,11 +25,12 @@ const step = (id: string, action: Task["steps"][number]["action"], extra: Partia
 });
 const opts = { retryCount: 0, retryDelaySecs: 30, runMissed: true, allowOverlap: false, timeoutSecs: 0 };
 
-const tasks: Task[] = [
+let tasks: Task[] = [
   {
     id: "t1",
     name: "Start my workday",
     description: "Opens what I need every morning",
+    tags: ["Work"],
     enabled: true,
     triggers: [{ type: "weekly", days: [1, 2, 3, 4, 5], time: "08:00:00" }],
     steps: [
@@ -51,6 +52,8 @@ const tasks: Task[] = [
     id: "t2",
     name: "Nightly backup",
     description: "Projects folder to D:\\Backups",
+    tags: ["Work", "Home"],
+    onFailure: [step("f1", { type: "notify", title: "The backup failed", message: "{{error}}" })],
     enabled: true,
     triggers: [{ type: "daily", time: "23:00:00" }],
     steps: [step("b1", { type: "copyPath", source: "%USERPROFILE%\\Documents\\Projects", destination: "D:\\Backups\\Projects-{{date}}", overwrite: false })],
@@ -243,7 +246,20 @@ let settings: Settings = {
   paused: false,
   permissions: { apps: true, commands: true, scripts: true, files: true, delete: true, services: false, system: true, network: true, input: true, approvedServices: ["Spooler"], powershellBypass: false },
   autoCheckUpdates: true,
+  daysOff: [
+    { name: "New Year", from: "2026-01-01", to: "2026-01-01", yearly: true },
+    { name: "Vacation", from: "2027-07-12", to: "2027-07-23", yearly: false },
+  ],
+  language: "en",
 };
+
+let deleted: { task: Task; entry: DeletedTask }[] = [];
+
+/** Replaces one task by a changed copy, as the real backend would. */
+function patch(id: unknown, change: (t: Task) => Partial<Task>) {
+  tasks = tasks.map((t) => (t.id === id ? { ...t, ...change(t), updatedAt: new Date().toISOString() } : t));
+  return tasks.find((t) => t.id === id) ?? null;
+}
 
 function preview(count: number) {
   return Array.from({ length: count }, (_, i) => iso(35 + i * 60));
@@ -285,6 +301,48 @@ export function installMockBackend(label = "main") {
         return tasks;
       case "get_task":
         return tasks.find((t) => t.id === a.id) ?? null;
+      case "save_task": {
+        const task = { ...(a.task as Task) };
+        task.id ||= `new-${tasks.length + 1}`;
+        task.approved = Boolean(a.approve);
+        tasks = tasks.some((t) => t.id === task.id) ? tasks.map((t) => (t.id === task.id ? task : t)) : [...tasks, task];
+        return task;
+      }
+      case "set_task_enabled":
+        return patch(a.id, () => ({ enabled: Boolean(a.enabled) }));
+      case "set_task_tag":
+        return patch(a.id, (t) => ({ tags: [...(t.tags ?? []).filter((x) => x !== a.tag), ...(a.on ? [a.tag as string] : [])] })) && null;
+      case "run_task":
+        patch(a.id, () => ({ lastRunAt: new Date().toISOString(), lastStatus: "success" }));
+        return 42;
+      case "delete_task": {
+        const task = tasks.find((t) => t.id === a.id);
+        if (task) deleted = [{ task, entry: { id: task.id, name: task.name, deletedAt: new Date().toISOString() } }, ...deleted];
+        tasks = tasks.filter((t) => t.id !== a.id);
+        return null;
+      }
+      case "undelete_task": {
+        const found = deleted.find((d) => d.task.id === a.id);
+        deleted = deleted.filter((d) => d !== found);
+        if (found) tasks = [...tasks, found.task];
+        return found?.task ?? null;
+      }
+      case "list_deleted_tasks":
+        return deleted.map((d) => d.entry);
+      case "purge_task":
+        deleted = deleted.filter((d) => d.task.id !== a.id);
+        return null;
+      case "import_tasks":
+      case "restore":
+        return { count: 1, skipped: [{ name: "Old task", reason: "Step 1: unknown action “fax”" }] } satisfies ImportReport;
+      case "record_steps":
+        return {
+          actions: [
+            { type: "useControl", window: samplePick.window, control: samplePick.control, op: "click", text: "", launch: samplePick.launch, timeoutSecs: 10 },
+            { type: "keyboard", op: "type", value: "Done for today", window: samplePick.window },
+          ],
+          leftOut: ["passwords"],
+        } satisfies Recording;
       case "get_stats":
         return {
           totalTasks: tasks.length,

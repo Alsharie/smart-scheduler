@@ -1,27 +1,26 @@
 import { useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
 import { Check, ChevronLeft, ChevronRight, Save, ShieldCheck, Workflow } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import { StepEditor } from "../components/ActionEditor";
 import { ApprovalReview } from "../components/ApprovalReview";
 import { Page, PageHeader } from "../components/PageHeader";
-import { StepPipeline } from "../components/StepPipeline";
-import { TriggerList } from "../components/TriggerEditor";
+import { TagsInput } from "../components/Tags";
+import { TaskSteps } from "../components/TaskSteps";
+import { ScheduleLimits, TriggerList } from "../components/TriggerEditor";
 import { Button, Checkbox, Field, Input, Modal, NumberInput, Panel, SettingRow, Switch, TextArea } from "../components/ui";
 import { api, errorText } from "../lib/api";
-import { actionMeta, blankTask, describeTrigger, stepFor } from "../lib/catalog";
+import { blankTask, describeTrigger, stepFor } from "../lib/catalog";
+import { useLeaveGuard, useTaskDraft } from "../lib/draft";
 import { SYSTEM_OPS } from "../lib/systemActions";
 import { keys, useSettings, useTask, useTasks } from "../lib/queries";
 import { TEMPLATES } from "../lib/templates";
-import { executableSignature, findStep, replaceStep } from "../lib/steps";
+import { taskSignature } from "../lib/steps";
 import type { SystemOpKind, Task } from "../lib/types";
 
 const STAGES = ["Basics", "When", "Steps", "Options", "Review"] as const;
 type Stage = (typeof STAGES)[number];
-
-export { executableSignature } from "../lib/steps";
 
 /** Shared save flow: asks for approval when the executable steps changed. */
 export function useSaveTask(onSaved: (t: Task) => void) {
@@ -50,8 +49,9 @@ export function useSaveTask(onSaved: (t: Task) => void) {
       toast.error(problem);
       return;
     }
-    const unchanged = original?.approved && executableSignature(original.steps) === executableSignature(task.steps);
-    if (unchanged || task.steps.length === 0) await persist(task, task.steps.length === 0);
+    const unchanged = original?.approved && taskSignature(original) === taskSignature(task);
+    const empty = task.steps.length === 0 && !task.onFailure?.length;
+    if (unchanged || empty) await persist(task, empty);
     else setReview(task);
   };
 
@@ -99,6 +99,18 @@ export function UnreadableTask({ task, onBack }: { task: Task; onBack: () => voi
   );
 }
 
+/** Shown when the task was saved from somewhere else while it's being edited here. */
+export function ChangedElsewhere({ onReload }: { onReload: () => void }): ReactNode {
+  return (
+    <div className="mb-5 flex max-w-[860px] flex-wrap items-center gap-3 rounded-md border border-signal/40 bg-signal-soft px-3.5 py-2.5 text-[13px]">
+      <span className="flex-1">This task was changed somewhere else while you were editing. Saving replaces that version with yours.</span>
+      <Button size="sm" onClick={onReload}>
+        Discard mine and load it
+      </Button>
+    </div>
+  );
+}
+
 export function TaskEditor() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -106,22 +118,22 @@ export function TaskEditor() {
   const { data: existing, isLoading } = useTask(id);
   const { data: settings } = useSettings();
   const { data: tasks = [] } = useTasks();
-  const [task, setTask] = useState<Task | null>(null);
+  const { draft: task, setDraft: setTask, dirty, start, changedElsewhere } = useTaskDraft(editing ? existing : null);
   const [params] = useSearchParams();
   const [stage, setStage] = useState<Stage>(() => (STAGES.includes(params.get("stage") as Stage) ? (params.get("stage") as Stage) : "Basics"));
-  const [selected, setSelected] = useState<string | null>(null);
-  const { save, persist, dialog, saving } = useSaveTask((t) => navigate(editing ? "/tasks" : `/tasks?created=${t.id}`));
-
-  useEffect(() => {
-    if (editing && existing) setTask(structuredClone(existing));
-  }, [editing, existing]);
+  const { save, persist, dialog, saving } = useSaveTask((t) => {
+    guard.allow();
+    navigate(editing ? "/tasks" : `/tasks?created=${t.id}`);
+  });
+  // A new automation is unsaved from the moment a starting point is chosen.
+  const guard = useLeaveGuard(editing ? dirty : !!task);
 
   // "Schedule…" from the Action library: start with that action, on the When stage.
   useEffect(() => {
     const kind = params.get("system") as SystemOpKind | null;
     if (editing || task || !kind || !SYSTEM_OPS[kind]) return;
     const base = blankTask();
-    setTask({ ...base, name: SYSTEM_OPS[kind].label, steps: [stepFor({ type: "system", op: SYSTEM_OPS[kind].make() })] });
+    start({ ...base, name: SYSTEM_OPS[kind].label, steps: [stepFor({ type: "system", op: SYSTEM_OPS[kind].make() })] });
     setStage("When");
   }, [editing, task, params]);
 
@@ -153,7 +165,7 @@ export function TaskEditor() {
               key={t.id}
               onClick={() => {
                 const built = t.build();
-                setTask({ ...built, options: t.id === "blank" || !defaults ? { ...built.options, ...defaults } : built.options });
+                start({ ...built, options: t.id === "blank" || !defaults ? { ...built.options, ...defaults } : built.options });
               }}
               className={clsx(
                 "flex gap-4 rounded-[10px] border p-5 text-left transition-colors",
@@ -175,7 +187,6 @@ export function TaskEditor() {
   if (!task) return null;
   const set = (patch: Partial<Task>) => setTask({ ...task, ...patch });
   const stageIndex = STAGES.indexOf(stage);
-  const selectedStep = findStep(task.steps, selected);
   const canNext = stage !== "Basics" || task.name.trim().length > 0;
 
   return (
@@ -202,6 +213,7 @@ export function TaskEditor() {
       />
 
       <div className="px-8">
+        {changedElsewhere && existing && <ChangedElsewhere onReload={() => start(existing)} />}
         {/* Stage rail: a real sequence, so it's numbered. */}
         <ol className="mb-6 flex items-center gap-2" aria-label="Steps">
           {STAGES.map((s, i) => {
@@ -243,6 +255,9 @@ export function TaskEditor() {
             <Field label="Description" hint="Optional. A note for future you about what this does and why.">
               <TextArea rows={3} value={task.description} onChange={(e) => set({ description: e.target.value })} />
             </Field>
+            <Field label="Tags" hint="Optional. Group tasks, for example by work and home.">
+              <TagsInput value={task.tags ?? []} onChange={(tags) => set({ tags })} suggestions={tasks.flatMap((t) => t.tags ?? [])} />
+            </Field>
             <div className="flex items-center gap-3 pt-1">
               <Switch checked={task.enabled} onChange={(enabled) => set({ enabled })} label="Task is on" />
               <span className="text-[13.5px]">{task.enabled ? "On: runs on its triggers once saved and approved" : "Off: saved, but never runs on its own"}</span>
@@ -251,29 +266,15 @@ export function TaskEditor() {
         )}
 
         {stage === "When" && (
-          <div className="max-w-[860px]">
-            <TriggerList triggers={task.triggers} onChange={(triggers) => set({ triggers })} />
+          <div className="max-w-[860px] space-y-6">
+            <TriggerList triggers={task.triggers} options={task.options} onChange={(triggers) => set({ triggers })} />
+            <ScheduleLimits options={task.options} onChange={(options) => set({ options })} />
           </div>
         )}
 
         {stage === "Steps" && (
           <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-            <StepPipeline steps={task.steps} onChange={(steps) => set({ steps })} selectedId={selected} onSelect={setSelected} triggers={task.triggers} tasks={tasks} />
-            <Panel className="sticky top-4 p-5">
-              {selectedStep ? (
-                <>
-                  <h2 className="mb-4 text-[15px]">{actionMeta(selectedStep.action).label}</h2>
-                  <StepEditor
-                    step={selectedStep}
-                    currentTaskId={task.id}
-                    steps={task.steps}
-                    onChange={(ns) => set({ steps: replaceStep(task.steps, ns) })}
-                  />
-                </>
-              ) : (
-                <p className="py-10 text-center text-[13px] text-ink-2">{task.steps.length ? "Select a step to edit it." : "Add a step to say what this task does."}</p>
-              )}
-            </Panel>
+            <TaskSteps task={task} onChange={set} tasks={tasks} />
           </div>
         )}
 
@@ -281,9 +282,9 @@ export function TaskEditor() {
           <Panel className="max-w-[720px] divide-y divide-line px-6 py-1">
             <SettingRow title="Retry a failing step" description="Try a failed step again before giving up.">
               <div className="flex items-center gap-2">
-                <NumberInput className="w-24" min={0} max={10} suffix="×" value={task.options.retryCount} onChange={(retryCount) => set({ options: { ...task.options, retryCount } })} />
+                <NumberInput className="w-24" min={0} max={10} suffix="×" aria-label="How often to retry" value={task.options.retryCount} onChange={(retryCount) => set({ options: { ...task.options, retryCount } })} />
                 <span className="text-[13px] text-ink-2">every</span>
-                <NumberInput className="w-28" min={1} suffix="sec" value={task.options.retryDelaySecs} onChange={(retryDelaySecs) => set({ options: { ...task.options, retryDelaySecs } })} />
+                <NumberInput className="w-28" min={1} suffix="sec" aria-label="Seconds between retries" value={task.options.retryDelaySecs} onChange={(retryDelaySecs) => set({ options: { ...task.options, retryDelaySecs } })} />
               </div>
             </SettingRow>
             <SettingRow title="Run missed schedules" description="If the computer was off or asleep at a scheduled time, run once as soon as it's back.">
@@ -293,7 +294,7 @@ export function TaskEditor() {
               <Switch checked={task.options.allowOverlap} label="Allow overlapping runs" onChange={(allowOverlap) => set({ options: { ...task.options, allowOverlap } })} />
             </SettingRow>
             <SettingRow title="Time limit for a whole run" description="Stop the run, and anything it started, after this long. 0 = no limit.">
-              <NumberInput className="w-32" suffix="sec" value={task.options.timeoutSecs} onChange={(timeoutSecs) => set({ options: { ...task.options, timeoutSecs } })} />
+              <NumberInput className="w-32" suffix="sec" aria-label="Time limit in seconds" value={task.options.timeoutSecs} onChange={(timeoutSecs) => set({ options: { ...task.options, timeoutSecs } })} />
             </SettingRow>
           </Panel>
         )}
@@ -312,6 +313,7 @@ export function TaskEditor() {
               <div>
                 <div className="text-[12px] text-ink-2">If a step fails</div>
                 <div>{task.options.retryCount ? `Retry ${task.options.retryCount}× every ${task.options.retryDelaySecs} s` : "Stop the run"}</div>
+                {!!task.onFailure?.length && <div>Then run {task.onFailure.length} step(s)</div>}
               </div>
               <Checkbox checked={task.enabled} onChange={(enabled) => set({ enabled })}>
                 Turn the task on
@@ -346,6 +348,7 @@ export function TaskEditor() {
         )}
       </div>
       {dialog}
+      {guard.dialog}
     </Page>
   );
 }

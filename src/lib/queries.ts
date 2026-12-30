@@ -11,6 +11,7 @@ export const queryClient = new QueryClient({
 
 export const keys = {
   tasks: ["tasks"] as const,
+  deleted: ["tasks", "deleted"] as const,
   task: (id: string) => ["tasks", id] as const,
   runs: (f: RunFilter) => ["runs", f] as const,
   logs: (id: number) => ["runs", "logs", id] as const,
@@ -114,12 +115,35 @@ export function useTaskActions() {
       onError,
     }),
     remove: useMutation({
-      mutationFn: (t: Task) => api.deleteTask(t.id),
-      onSuccess: (_, t) => {
-        refresh();
-        toast.success(`Deleted “${t.name}”`);
+      mutationFn: async (list: Task[]) => {
+        for (const t of list) await api.deleteTask(t.id);
       },
+      onSuccess: (_, list) => {
+        const undo = async () => {
+          try {
+            for (const t of list) await api.undeleteTask(t.id);
+          } catch (e) {
+            onError(e);
+          }
+          refresh();
+        };
+        toast.success(list.length === 1 ? `Deleted “${list[0].name}”` : `Deleted ${list.length} tasks`, { duration: 10_000, action: { label: "Undo", onClick: undo } });
+      },
+      onSettled: refresh,
       onError,
+    }),
+    /** Do something to several tasks; one that fails doesn't stop the others. */
+    each: useMutation({
+      mutationFn: async ({ tasks, change }: { tasks: Task[]; change: (t: Task) => Promise<unknown>; done: string }) => {
+        const failed: string[] = [];
+        for (const t of tasks) await change(t).catch((e) => failed.push(`${t.name}: ${errorText(e)}`));
+        return failed;
+      },
+      onSuccess: (failed, { done }) => {
+        if (failed.length) toast.error(failed.join("\n"));
+        else toast.success(done);
+      },
+      onSettled: refresh,
     }),
     duplicate: useMutation({
       mutationFn: (t: Task) => api.duplicateTask(t.id),

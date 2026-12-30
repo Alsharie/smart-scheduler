@@ -1,9 +1,12 @@
-import { History as HistoryIcon, Search } from "lucide-react";
+import { save } from "@tauri-apps/plugin-dialog";
+import { Download, History as HistoryIcon, Search } from "lucide-react";
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { Page, PageHeader } from "../components/PageHeader";
 import { RunDrawer } from "../components/RunDrawer";
 import { Button, Empty, Input, Panel, Select, StatusPill } from "../components/ui";
-import { duration, formatDateTime } from "../lib/format";
+import { api, errorText } from "../lib/api";
+import { duration, formatDateTime, localNow } from "../lib/format";
 import { useRuns, useTasks } from "../lib/queries";
 import type { RunFilter, RunStatus } from "../lib/types";
 
@@ -45,14 +48,33 @@ export function History() {
   const total = data?.total ?? 0;
   const filtered = !!(q || status || taskId || from || to);
 
+  const exportAll = async () => {
+    const path = await save({ defaultPath: `smart-scheduler-history-${localNow().slice(0, 10)}.csv`, filters: [{ name: "CSV", extensions: ["csv"] }] });
+    if (!path) return;
+    try {
+      await api.exportHistory(path, { ...filter, limit: undefined, offset: undefined });
+      toast.success(`Exported ${total} run(s)`);
+    } catch (e) {
+      toast.error(errorText(e));
+    }
+  };
+
   return (
     <Page>
-      <PageHeader title="Execution history" description="Every run, with each step's result, output and timing. Search looks inside step messages and command output too." />
+      <PageHeader
+        title="Execution history"
+        description="Every run, with each step's result, output and timing. Search looks inside step messages and command output too."
+        actions={
+          <Button icon={<Download className="size-4" />} disabled={total === 0} onClick={exportAll} title="Saves the runs shown here as a table for Excel">
+            {filtered ? `Export these ${total}` : "Export"}
+          </Button>
+        }
+      />
       <div className="px-8">
         <div className="mb-4 flex flex-wrap items-end gap-3">
           <div className="relative w-72">
             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-3" />
-            <input className="field-input pl-9" placeholder="Search runs, errors and output" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <input className="field-input pl-9" aria-label="Search runs" placeholder="Search runs, errors and output" value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
           <Select className="w-44" value={status} onChange={(e) => setStatus(e.target.value as RunStatus | "")} aria-label="Status">
             <option value="">Any result</option>
@@ -71,7 +93,7 @@ export function History() {
               </option>
             ))}
           </Select>
-          <div className="flex items-center gap-2 text-[13px] text-ink-2">
+          <div className="flex flex-wrap items-center gap-2 text-[13px] text-ink-2">
             <Input type="date" className="w-40" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From date" />
             to
             <Input type="date" className="w-40" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To date" />

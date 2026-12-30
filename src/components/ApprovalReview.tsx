@@ -15,7 +15,7 @@ const RISK: Record<Risk, { label: string; cls: string }> = {
 
 /** Exactly what a task will execute, step by step, for the user to approve. */
 export function ApprovalReview({ task, allTasks }: { task: Task; allTasks: Task[] }) {
-  const destructive = allSteps(task.steps).some((s) => s.enabled && actionMeta(s.action).risk === "destructive");
+  const destructive = allSteps([...task.steps, ...(task.onFailure ?? [])]).some((s) => s.enabled && actionMeta(s.action).risk === "destructive");
   return (
     <div className="space-y-4">
       <p className="text-[13.5px] text-ink-2">
@@ -32,6 +32,14 @@ export function ApprovalReview({ task, allTasks }: { task: Task; allTasks: Task[
         <ReviewRows steps={task.steps} allTasks={allTasks} prefix="" depth={0} />
         {task.steps.length === 0 && <li className="px-4 py-3 text-[13px] text-ink-2">No steps.</li>}
       </ol>
+      {!!task.onFailure?.length && (
+        <>
+          <h3 className="text-[13.5px]">If it fails, it also runs</h3>
+          <ol className="divide-y divide-line rounded-lg border border-line">
+            <ReviewRows steps={task.onFailure} allTasks={allTasks} prefix="" depth={0} />
+          </ol>
+        </>
+      )}
     </div>
   );
 }

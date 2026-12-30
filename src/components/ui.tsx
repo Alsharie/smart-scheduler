@@ -377,6 +377,7 @@ export function ConfirmDialog({
   title,
   children,
   confirmLabel,
+  cancelLabel = "Cancel",
   tone = "danger",
   onConfirm,
   onClose,
@@ -386,6 +387,7 @@ export function ConfirmDialog({
   title: string;
   children: ReactNode;
   confirmLabel: string;
+  cancelLabel?: string;
   tone?: "danger" | "primary";
   onConfirm: () => void;
   onClose: () => void;
@@ -400,7 +402,7 @@ export function ConfirmDialog({
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
-            Cancel
+            {cancelLabel}
           </Button>
           <Button variant={tone === "danger" ? "danger-solid" : "primary"} onClick={onConfirm} loading={loading} autoFocus>
             {confirmLabel}

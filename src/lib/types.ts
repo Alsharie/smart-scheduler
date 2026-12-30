@@ -7,15 +7,20 @@ export type Comparison = "above" | "below";
 
 /** Local wall-clock date-time "YYYY-MM-DDTHH:MM:SS" (no zone). */
 export type NaiveDateTime = string;
+/** "YYYY-MM-DD" */
+export type NaiveDate = string;
 /** "HH:MM:SS" */
 export type NaiveTime = string;
 
 export type Trigger =
   | { type: "once"; at: NaiveDateTime }
   | { type: "interval"; every: number; unit: IntervalUnit; startAt: NaiveDateTime }
-  | { type: "daily"; time: NaiveTime }
-  | { type: "weekly"; days: number[]; time: NaiveTime }
+  | { type: "daily"; time: NaiveTime; moreTimes?: NaiveTime[] }
+  /** `every` 2 = every second week, counted from the week of `startsOn`. */
+  | { type: "weekly"; days: number[]; time: NaiveTime; moreTimes?: NaiveTime[]; every?: number; startsOn?: NaiveDate | null }
   | { type: "monthly"; day: number; time: NaiveTime }
+  /** `week` 1 to 4, or -1 for the last one. */
+  | { type: "monthlyWeekday"; week: number; weekday: number; time: NaiveTime }
   | { type: "yearly"; month: number; day: number; time: NaiveTime }
   | { type: "cron"; expression: string }
   | { type: "startup"; delaySecs: number }
@@ -189,6 +194,18 @@ export interface TaskOptions {
   runMissed: boolean;
   allowOverlap: boolean;
   timeoutSecs: number;
+  /** Last day it runs on its own. */
+  endsOn?: NaiveDate | null;
+  skipDaysOff?: boolean;
+  skipDates?: DayOff[];
+}
+
+export interface DayOff {
+  name: string;
+  from: NaiveDate;
+  /** Last day, inclusive. */
+  to: NaiveDate;
+  yearly: boolean;
 }
 
 export type RunStatus = "running" | "success" | "partial" | "failed" | "cancelled" | "interrupted";
@@ -200,7 +217,10 @@ export interface Task {
   enabled: boolean;
   triggers: Trigger[];
   steps: Step[];
+  /** Run when the task fails. Absent when empty, like `tags`. */
+  onFailure?: Step[];
   options: TaskOptions;
+  tags?: string[];
   approvedHash: string | null;
   createdAt: string | null;
   updatedAt: string | null;
@@ -289,6 +309,28 @@ export interface Settings {
   paused: boolean;
   permissions: Permissions;
   autoCheckUpdates: boolean;
+  daysOff: DayOff[];
+  language: Language;
+}
+
+export type Language = "en" | "ar";
+
+export interface DeletedTask {
+  id: string;
+  name: string;
+  deletedAt: string;
+}
+
+export interface ImportReport {
+  count: number;
+  skipped: { name: string; reason: string }[];
+}
+
+export type LeftOut = "passwords" | "drags" | "keys" | "tooMany";
+
+export interface Recording {
+  actions: Action[];
+  leftOut: LeftOut[];
 }
 
 export interface AvailableUpdate {
