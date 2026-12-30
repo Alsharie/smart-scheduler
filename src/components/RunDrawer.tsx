@@ -4,10 +4,11 @@ import { ChevronDown, Square, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../lib/api";
-import { duration, formatDateTime } from "../lib/format";
+import { duration, formatDateTime, sourceLabel } from "../lib/format";
 import { useRunLogs } from "../lib/queries";
 import type { LogLevel, RunLog } from "../lib/types";
 import { Button, IconButton, StatusPill } from "./ui";
+import { locale, tr } from "../lib/i18n";
 
 const levelStyle: Record<LogLevel, string> = {
   info: "bg-ink-3",
@@ -45,30 +46,29 @@ export function RunDrawer({ runId, onClose }: { runId: number | null; onClose: (
     <div className="fixed inset-0 z-40 flex justify-end bg-black/25" onClick={onClose}>
       <aside
         role="dialog"
-        aria-label="Run details"
-        className="drawer-in flex h-full w-[min(640px,100vw)] flex-col border-l border-line bg-panel shadow-pop"
+        aria-label={tr("Run details")}
+        className="drawer-in flex h-full w-[min(640px,100vw)] flex-col border-s border-line bg-panel shadow-pop"
         onClick={(e) => e.stopPropagation()}
       >
         <header className="flex items-start justify-between gap-4 border-b border-line px-6 pt-5 pb-4">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h2 className="truncate text-[18px]">{run?.taskName ?? "Run"}</h2>
+              <h2 className="truncate text-[18px]">{run?.taskName ?? tr("Run")}</h2>
               {run && <StatusPill status={run.status} />}
             </div>
             {run && (
               <p className="mt-1 text-[12.5px] text-ink-2">
-                Run #{run.id} · started {formatDateTime(run.startedAt)} by {run.source} · {duration(run.durationMs)} · {run.stepsOk}/{run.stepsTotal}{" "}
-                steps succeeded
+                {tr("Run #{0} · started {1} by {2} · {3} · {4}/{5} steps succeeded", run.id, formatDateTime(run.startedAt), sourceLabel(run.source), duration(run.durationMs), run.stepsOk, run.stepsTotal)}
               </p>
             )}
           </div>
           <div className="flex items-center gap-1">
             {run?.status === "running" && (
               <Button size="sm" variant="danger" icon={<Square className="size-3.5" />} onClick={() => api.cancelRun(run.id)}>
-                Stop
+                {tr("Stop")}
               </Button>
             )}
-            <IconButton label="Close" onClick={onClose}>
+            <IconButton label={tr("Close")} onClick={onClose}>
               <X className="size-4" />
             </IconButton>
           </div>
@@ -82,12 +82,12 @@ export function RunDrawer({ runId, onClose }: { runId: number | null; onClose: (
           {logs.map((l) => (
             <LogLine key={l.id} log={l} />
           ))}
-          {logs.length === 0 && <p className="text-[13px] text-ink-2">No log entries.</p>}
+          {logs.length === 0 && <p className="text-[13px] text-ink-2">{tr("No log entries.")}</p>}
         </ol>
         {run && !run.taskId.startsWith("quick-") && (
           <footer className="border-t border-line px-6 py-3 text-[12.5px]">
             <Link to={`/tasks/${run.taskId}/edit`} className="font-medium text-ink-2 hover:text-ink" onClick={onClose}>
-              Open task
+              {tr("Open task")}
             </Link>
           </footer>
         )}
@@ -99,10 +99,10 @@ export function RunDrawer({ runId, onClose }: { runId: number | null; onClose: (
 function LogLine({ log }: { log: RunLog }) {
   const [open, setOpen] = useState(log.level === "error");
   return (
-    <li className="relative border-l border-line pb-3.5 pl-5 last:pb-0">
-      <span className={clsx("absolute top-1.5 -left-[5px] size-[9px] rounded-full ring-2 ring-panel", levelStyle[log.level])} />
+    <li className="relative border-s border-line pb-3.5 ps-5 last:pb-0">
+      <span className={clsx("absolute top-1.5 -start-[5px] size-[9px] rounded-full ring-2 ring-panel", levelStyle[log.level])} />
       <div className="flex items-baseline gap-2">
-        <span className="num shrink-0 text-[11.5px] text-ink-3">{new Date(log.ts).toLocaleTimeString()}</span>
+        <span className="num shrink-0 text-[11.5px] text-ink-3">{new Date(log.ts).toLocaleTimeString(locale)}</span>
         {log.stepName && <span className="min-w-0 truncate text-[12.5px] font-semibold">{log.stepName}</span>}
         {log.durationMs !== null && <span className="num shrink-0 text-[11.5px] text-ink-3">{duration(log.durationMs)}</span>}
       </div>
@@ -112,8 +112,8 @@ function LogLine({ log }: { log: RunLog }) {
       {log.output && (
         <div className="mt-1.5">
           <button onClick={() => setOpen(!open)} className="inline-flex items-center gap-1 text-[12px] font-medium text-ink-2 hover:text-ink">
-            <ChevronDown className={clsx("size-3.5 transition-transform", !open && "-rotate-90")} />
-            Output
+            <ChevronDown className={clsx("size-3.5 transition-transform", !open && "-rotate-90 rtl:rotate-90")} />
+            {tr("Output")}
           </button>
           {open && (
             <pre className="code mt-1.5 max-h-72 overflow-auto rounded-md bg-sunken p-3 text-[12px] whitespace-pre-wrap text-ink">{log.output}</pre>

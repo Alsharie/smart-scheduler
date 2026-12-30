@@ -16,16 +16,17 @@ import { formatClock, relative } from "../lib/format";
 import { useTaskActions, useTasks } from "../lib/queries";
 import type { Task } from "../lib/types";
 import { importTasksFlow } from "./Settings";
+import { tr } from "../lib/i18n";
 
 type Filter = "all" | "enabled" | "disabled" | "approval" | "failing";
 
 type Sort = "created" | "name" | "next" | "last";
 
 const SORTS: [Sort, string][] = [
-  ["created", "Oldest first"],
-  ["name", "Name"],
-  ["next", "Next run"],
-  ["last", "Last run"],
+  ["created", tr("Oldest first")],
+  ["name", tr("Name")],
+  ["next", tr("Next run")],
+  ["last", tr("Last run")],
 ];
 
 /** Missing times go last. */
@@ -98,7 +99,7 @@ export function Tasks() {
     if (!path) return;
     try {
       const n = await api.exportTasks(path, list.map((t) => t.id));
-      toast.success(list.length === 1 ? `Exported “${list[0].name}”` : `Exported ${n} task(s)`);
+      toast.success(list.length === 1 ? tr("Exported “{0}”", list[0].name) : tr("Exported {0} task(s)", n));
     } catch (e) {
       toast.error(errorText(e));
     }
@@ -107,34 +108,34 @@ export function Tasks() {
   return (
     <Page>
       <PageHeader
-        title="Scheduled tasks"
-        description="Everything this PC does on its own. Turn a task off to keep it without running it."
+        title={tr("Scheduled tasks")}
+        description={tr("Everything this PC does on its own. Turn a task off to keep it without running it.")}
         actions={
           <>
             {deleted.length > 0 && (
               <Button variant="ghost" icon={<ArchiveRestore className="size-4" />} onClick={() => setShowDeleted(true)}>
-                Recently deleted
+                {tr("Recently deleted")}
               </Button>
             )}
             <Button icon={<Upload className="size-4" />} onClick={importTasksFlow}>
-              Import
+              {tr("Import")}
             </Button>
             <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => navigate("/create")}>
-              Create automation
+              {tr("Create automation")}
             </Button>
           </>
         }
       />
       <div className="px-8">
         <div className="mb-4 flex flex-wrap items-center gap-3">
-          <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Filter tasks">
+          <div className="flex flex-wrap gap-1.5" role="tablist" aria-label={tr("Filter tasks")}>
             {(
               [
-                ["all", "All"],
-                ["enabled", "On"],
-                ["disabled", "Off"],
-                ["approval", "Needs approval"],
-                ["failing", "Failing"],
+                ["all", tr("All")],
+                ["enabled", tr("On")],
+                ["disabled", tr("Off")],
+                ["approval", tr("Needs approval")],
+                ["failing", tr("Failing")],
               ] as [Filter, string][]
             ).map(([key, label]) => (
               <button
@@ -152,7 +153,7 @@ export function Tasks() {
             ))}
           </div>
           <label className="ml-auto flex items-center gap-2 text-[12.5px] whitespace-nowrap text-ink-2">
-            Sort by
+            {tr("Sort by")}
             <Select
               className="w-36 !py-1.5"
               value={sort}
@@ -169,13 +170,13 @@ export function Tasks() {
             </Select>
           </label>
           <div className="relative w-56">
-            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-3" />
-            <input className="field-input pl-9" placeholder="Search tasks" aria-label="Search tasks" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <Search className="pointer-events-none absolute top-1/2 start-3 size-4 -translate-y-1/2 text-ink-3" />
+            <input className="field-input ps-9" placeholder={tr("Search tasks")} aria-label={tr("Search tasks")} value={query} onChange={(e) => setQuery(e.target.value)} />
           </div>
         </div>
 
         {tags.length > 0 && (
-          <div className="mb-4 flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by tag">
+          <div className="mb-4 flex flex-wrap items-center gap-1.5" role="group" aria-label={tr("Filter by tag")}>
             <TagIcon className="me-1 size-3.5 text-ink-3" />
             {tags.map((t) => (
               <button
@@ -194,25 +195,25 @@ export function Tasks() {
         )}
 
         {selected.length > 0 && (
-          <div className="sticky top-2 z-20 mb-3 flex flex-wrap items-center gap-2 rounded-[10px] border border-signal bg-panel px-4 py-2 shadow-pop" role="toolbar" aria-label="Change the selected tasks">
-            <span className="me-2 text-[13px] font-semibold">{`${selected.length} selected`}</span>
-            <Button size="sm" onClick={() => change(selected, `Turned on ${selected.length} task(s)`, (t) => api.setTaskEnabled(t.id, true))}>
-              Turn on
+          <div className="sticky top-2 z-20 mb-3 flex flex-wrap items-center gap-2 rounded-[10px] border border-signal bg-panel px-4 py-2 shadow-pop" role="toolbar" aria-label={tr("Change the selected tasks")}>
+            <span className="me-2 text-[13px] font-semibold">{tr("{0} selected", selected.length)}</span>
+            <Button size="sm" onClick={() => change(selected, tr("Turned on {0} task(s)", selected.length), (t) => api.setTaskEnabled(t.id, true))}>
+              {tr("Turn on")}
             </Button>
-            <Button size="sm" onClick={() => change(selected, `Turned off ${selected.length} task(s)`, (t) => api.setTaskEnabled(t.id, false))}>
-              Turn off
+            <Button size="sm" onClick={() => change(selected, tr("Turned off {0} task(s)", selected.length), (t) => api.setTaskEnabled(t.id, false))}>
+              {tr("Turn off")}
             </Button>
             <Button size="sm" onClick={() => setTagging(true)}>
-              Tags
+              {tr("Tags")}
             </Button>
             <Button size="sm" onClick={() => exportTasks(selected)}>
-              Export
+              {tr("Export")}
             </Button>
             <Button size="sm" variant="danger" onClick={() => actions.remove.mutate(selected, { onSuccess: () => setPicked(new Set()) })}>
-              Delete
+              {tr("Delete")}
             </Button>
             <Button size="sm" variant="ghost" className="ms-auto" onClick={() => setPicked(new Set())}>
-              Clear selection
+              {tr("Clear selection")}
             </Button>
           </div>
         )}
@@ -222,17 +223,17 @@ export function Tasks() {
             tasks.length === 0 ? (
               <Empty
                 icon={<ListChecks className="size-8" />}
-                title="No tasks yet"
+                title={tr("No tasks yet")}
                 action={
                   <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => navigate("/create")}>
-                    Create automation
+                    {tr("Create automation")}
                   </Button>
                 }
               >
-                Create one from scratch, or import tasks exported from another PC.
+                {tr("Create one from scratch, or import tasks exported from another PC.")}
               </Empty>
             ) : (
-              <Empty title="No tasks match">Try another filter or search.</Empty>
+              <Empty title={tr("No tasks match")}>{tr("Try another filter or search.")}</Empty>
             )
           ) : (
             <table className="w-full table-fixed text-[13px]">
@@ -246,11 +247,11 @@ export function Tasks() {
                 <col className="w-[124px]" />
               </colgroup>
               <thead>
-                <tr className="border-b border-line text-left text-[12px] text-ink-2">
-                  <th className="py-2.5 pl-5">
+                <tr className="border-b border-line text-start text-[12px] text-ink-2">
+                  <th className="py-2.5 ps-5">
                     <input
                       type="checkbox"
-                      aria-label="Select all"
+                      aria-label={tr("Select all")}
                       className="size-4 align-middle accent-[var(--signal)]"
                       checked={shown.length > 0 && selected.length === shown.length}
                       ref={(el) => {
@@ -260,12 +261,12 @@ export function Tasks() {
                     />
                   </th>
                   <th className="py-2.5 font-medium">
-                    <span className="sr-only">On</span>
+                    <span className="sr-only">{tr("On")}</span>
                   </th>
-                  <th className="py-2.5 font-medium">Task</th>
-                  <th className="py-2.5 font-medium">Runs</th>
-                  <th className="py-2.5 font-medium">Last run</th>
-                  <th className="py-2.5 font-medium">Next run</th>
+                  <th className="py-2.5 font-medium">{tr("Task")}</th>
+                  <th className="py-2.5 font-medium">{tr("Runs")}</th>
+                  <th className="py-2.5 font-medium">{tr("Last run")}</th>
+                  <th className="py-2.5 font-medium">{tr("Next run")}</th>
                   <th />
                 </tr>
               </thead>
@@ -275,35 +276,35 @@ export function Tasks() {
                   const TrigIcon = t.triggers[0] ? triggerIcon(t.triggers[0]) : null;
                   return (
                     <tr key={t.id} className={clsx("group hover:bg-sunken/60", !t.enabled && "text-ink-2")}>
-                      <td className="py-3 pl-5 align-top">
-                        <input type="checkbox" aria-label={`Select “${t.name}”`} className="mt-0.5 size-4 accent-[var(--signal)]" checked={picked.has(t.id)} onChange={(e) => pick([t.id], e.target.checked)} />
+                      <td className="py-3 ps-5 align-top">
+                        <input type="checkbox" aria-label={tr("Select “{0}”", t.name)} className="mt-0.5 size-4 accent-[var(--signal)]" checked={picked.has(t.id)} onChange={(e) => pick([t.id], e.target.checked)} />
                       </td>
                       <td className="py-3 align-top">
                         <Switch
                           checked={t.enabled}
                           disabled={!!t.loadError && !t.enabled}
-                          label={t.enabled ? `Turn off “${t.name}”` : `Turn on “${t.name}”`}
+                          label={t.enabled ? tr("Turn off “{0}”", t.name) : tr("Turn on “{0}”", t.name)}
                           onChange={(enabled) => actions.setEnabled.mutate({ id: t.id, enabled })}
                         />
                       </td>
-                      <td className="py-3 pr-4 align-top">
-                        <button className="block max-w-full text-left" onClick={() => navigate(`/tasks/${t.id}/edit`)}>
+                      <td className="py-3 pe-4 align-top">
+                        <button className="block max-w-full text-start" onClick={() => navigate(`/tasks/${t.id}/edit`)}>
                           <span className="block truncate text-[14px] font-semibold text-ink">{t.name}</span>
                           {t.description && <span className="block truncate text-[12.5px] text-ink-2">{t.description}</span>}
                         </button>
                         <div className="mt-1.5 flex flex-wrap gap-1.5">
                           {t.loadError ? (
-                            <Tag tone="bad" title="Saved in a format this version can't read. It is kept unchanged and won't run.">
-                              <AlertTriangle className="size-3" /> Can't be read
+                            <Tag tone="bad" title={tr("Saved in a format this version can't read. It is kept unchanged and won't run.")}>
+                              <AlertTriangle className="size-3" />{" "}{tr("Can't be read")}
                             </Tag>
                           ) : (
                             <>
                               {pending && (
-                                <Tag tone="signal" title="This task won't run until you review its actions">
-                                  <ShieldAlert className="size-3" /> Needs approval
+                                <Tag tone="signal" title={tr("This task won't run until you review its actions")}>
+                                  <ShieldAlert className="size-3" />{" "}{tr("Needs approval")}
                                 </Tag>
                               )}
-                              <Tag>{t.steps.length} step{t.steps.length === 1 ? "" : "s"}</Tag>
+                              <Tag>{tr("{0} step{1}", t.steps.length, t.steps.length === 1 ? "" : "s")}</Tag>
                               {t.tags?.map((x) => (
                                 <span key={x} className="rounded border border-line px-1.5 py-px text-[11.5px] text-ink-2">
                                   {x}
@@ -313,54 +314,54 @@ export function Tasks() {
                           )}
                         </div>
                       </td>
-                      <td className="py-3 pr-4 align-top text-ink-2">
+                      <td className="py-3 pe-4 align-top text-ink-2">
                         {t.triggers.length === 0 ? (
-                          <span className="text-ink-3">Only when run manually</span>
+                          <span className="text-ink-3">{tr("Only when run manually")}</span>
                         ) : (
                           <span className="flex items-start gap-1.5">
                             {TrigIcon && <TrigIcon className="mt-0.5 size-3.5 shrink-0 text-ink-3" />}
                             <span>
                               {describeTrigger(t.triggers[0])}
-                              {t.triggers.length > 1 && <span className="text-ink-3"> +{t.triggers.length - 1} more</span>}
+                              {t.triggers.length > 1 && <span className="text-ink-3">{" "}{tr("+{0} more", t.triggers.length - 1)}</span>}
                             </span>
                           </span>
                         )}
                       </td>
-                      <td className="py-3 pr-4 align-top">
+                      <td className="py-3 pe-4 align-top">
                         {t.lastStatus ? (
                           <div className="flex flex-col items-start gap-1">
                             <StatusPill status={t.lastStatus} />
                             <span className="text-[12px] text-ink-3">{relative(t.lastRunAt)}</span>
                           </div>
                         ) : (
-                          <span className="text-ink-3">Never</span>
+                          <span className="text-ink-3">{tr("Never")}</span>
                         )}
                       </td>
-                      <td className="py-3 pr-4 align-top">
+                      <td className="py-3 pe-4 align-top">
                         {t.enabled && t.nextRunAt ? (
                           <div>
                             <div className="num font-medium text-ink">{formatClock(t.nextRunAt)}</div>
                             <div className="text-[12px] text-ink-3">{relative(t.nextRunAt)}</div>
                           </div>
                         ) : (
-                          <span className="text-ink-3">{t.enabled ? (t.triggers.some((x) => !TIME_TRIGGERS.includes(x.type)) ? "On event" : "—") : "Off"}</span>
+                          <span className="text-ink-3">{t.enabled ? (t.triggers.some((x) => !TIME_TRIGGERS.includes(x.type)) ? tr("On event") : "—") : tr("Off")}</span>
                         )}
                       </td>
-                      <td className="py-3 pr-3 align-top">
+                      <td className="py-3 pe-3 align-top">
                         <div className="flex justify-end gap-0.5">
-                          <IconButton label={`Run “${t.name}” now`} onClick={() => (pending ? setToApprove(t) : actions.runNow.mutate(t))}>
+                          <IconButton label={tr("Run “{0}” now", t.name)} onClick={() => (pending ? setToApprove(t) : actions.runNow.mutate(t))}>
                             <Play className="size-4" />
                           </IconButton>
-                          <IconButton label={`Edit “${t.name}”`} onClick={() => navigate(`/tasks/${t.id}/edit`)}>
+                          <IconButton label={tr("Edit “{0}”", t.name)} onClick={() => navigate(`/tasks/${t.id}/edit`)}>
                             <Pencil className="size-4" />
                           </IconButton>
                           <Menu
                             items={[
-                              pending && { label: "Review and approve", icon: <ShieldCheck />, onSelect: () => setToApprove(t) },
-                              { label: "Open in workflow builder", icon: <Workflow />, onSelect: () => navigate(`/workflows/${t.id}`) },
-                              { label: "Duplicate", icon: <CopyPlus />, onSelect: () => actions.duplicate.mutate(t) },
-                              { label: "Export", icon: <Download />, onSelect: () => exportTasks([t]) },
-                              { label: "Delete", icon: <Trash2 />, tone: "danger", onSelect: () => actions.remove.mutate([t]) },
+                              pending && { label: tr("Review and approve"), icon: <ShieldCheck />, onSelect: () => setToApprove(t) },
+                              { label: tr("Open in workflow builder"), icon: <Workflow />, onSelect: () => navigate(`/workflows/${t.id}`) },
+                              { label: tr("Duplicate"), icon: <CopyPlus />, onSelect: () => actions.duplicate.mutate(t) },
+                              { label: tr("Export"), icon: <Download />, onSelect: () => exportTasks([t]) },
+                              { label: tr("Delete"), icon: <Trash2 />, tone: "danger", onSelect: () => actions.remove.mutate([t]) },
                             ]}
                           />
                         </div>
@@ -380,12 +381,12 @@ export function Tasks() {
       <Modal
         open={!!toApprove}
         onClose={() => setToApprove(null)}
-        title="Review and approve"
+        title={tr("Review and approve")}
         width={640}
         footer={
           <>
             <Button variant="ghost" onClick={() => setToApprove(null)}>
-              Cancel
+              {tr("Cancel")}
             </Button>
             <Button
               variant="primary"
@@ -393,7 +394,7 @@ export function Tasks() {
               loading={actions.approve.isPending}
               onClick={() => toApprove && actions.approve.mutate(toApprove, { onSuccess: () => setToApprove(null) })}
             >
-              Approve these actions
+              {tr("Approve these actions")}
             </Button>
           </>
         }
@@ -422,10 +423,10 @@ function BulkTags({
   const has = (t: Task, tag: string) => !!t.tags?.some((x) => x.toLowerCase() === tag.toLowerCase());
   const set = (tag: string, on: boolean) => {
     const list = selected.filter((t) => has(t, tag) !== on);
-    apply(list, on ? `Added “${tag}” to ${list.length} task(s)` : `Removed “${tag}” from ${list.length} task(s)`, (t) => api.setTaskTag(t.id, tag, on));
+    apply(list, on ? tr("Added “{0}” to {1} task(s)", tag, list.length) : tr("Removed “{0}” from {1} task(s)", tag, list.length), (t) => api.setTaskTag(t.id, tag, on));
   };
   return (
-    <Modal open={open} onClose={onClose} title="Tags" width={440} footer={<Button onClick={onClose}>Done</Button>}>
+    <Modal open={open} onClose={onClose} title={tr("Tags")} width={440} footer={<Button onClick={onClose}>{tr("Done")}</Button>}>
       <form
         className="mb-4 flex items-end gap-2"
         onSubmit={(e) => {
@@ -434,11 +435,11 @@ function BulkTags({
           setName("");
         }}
       >
-        <Field label="New tag" className="flex-1" htmlFor="bulk-tag">
-          <Input id="bulk-tag" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} placeholder="Work" />
+        <Field label={tr("New tag")} className="flex-1" htmlFor="bulk-tag">
+          <Input id="bulk-tag" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} placeholder={tr("Work")} />
         </Field>
         <Button type="submit" variant="primary" disabled={!name.trim()}>
-          Add
+          {tr("Add")}
         </Button>
       </form>
       <ul className="space-y-1">

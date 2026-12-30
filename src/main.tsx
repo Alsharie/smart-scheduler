@@ -1,14 +1,6 @@
-import { QueryClientProvider } from "@tanstack/react-query";
-import React from "react";
-import ReactDOM from "react-dom/client";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import App from "./App";
-import { ErrorBoundary, installGlobalErrorLogging } from "./components/ErrorBoundary";
-import { LauncherWindow } from "./windows/Launcher";
-import { PickerWindow } from "./windows/Picker";
-import { RecorderWindow } from "./windows/Recorder";
-import { PromptWindow } from "./windows/Prompt";
-import { queryClient } from "./lib/queries";
+import { api } from "./lib/api";
+import { loadLanguage } from "./lib/i18n";
 import "./styles.css";
 
 // Desktop app: no browser context menu except in text fields.
@@ -18,36 +10,21 @@ document.addEventListener("contextmenu", (e) => {
 });
 
 const inTauri = "__TAURI_INTERNALS__" in window;
-if (inTauri) installGlobalErrorLogging();
-// Every window loads this page; the label says which view it is.
-// In a plain browser (preview) use ?window=launcher or ?window=prompt-<id>.
-const previewLabel = new URLSearchParams(location.search).get("window") ?? "main";
+// In a plain browser (preview) use ?window=launcher or ?window=prompt-<id>, and ?lang=ar.
+const query = new URLSearchParams(location.search);
+const previewLabel = query.get("window") ?? "main";
 
 // Opened in a plain browser during development: use the sample-data preview backend.
 if (import.meta.env.DEV && !inTauri) {
   const { installMockBackend } = await import("./dev/mockBackend");
-  installMockBackend(previewLabel);
+  installMockBackend(previewLabel, query.get("lang") === "ar" ? "ar" : "en");
 }
 
-const label = inTauri ? getCurrentWindow().label : previewLabel;
-const root =
-  label === "launcher" ? (
-    <LauncherWindow />
-  ) : label === "picker" ? (
-    <PickerWindow />
-  ) : label === "recorder" ? (
-    <RecorderWindow />
-  ) : label.startsWith("prompt-") ? (
-    <PromptWindow id={label.slice("prompt-".length)} />
-  ) : (
-    <App />
-  );
-if (label !== "main") document.documentElement.classList.add("popup-window");
-
-ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-  <React.StrictMode>
-    <ErrorBoundary scope="window">
-      <QueryClientProvider client={queryClient}>{root}</QueryClientProvider>
-    </ErrorBoundary>
-  </React.StrictMode>,
-);
+// The language first: the rest of the app uses it as soon as it loads.
+try {
+  await loadLanguage((await api.getSettings()).language);
+} catch {
+  // Unreachable settings or dictionary: start in English rather than not at all.
+}
+const { start } = await import("./start");
+start(inTauri ? getCurrentWindow().label : previewLabel, inTauri);

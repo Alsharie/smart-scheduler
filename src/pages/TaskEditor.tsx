@@ -18,8 +18,10 @@ import { keys, useSettings, useTask, useTasks } from "../lib/queries";
 import { TEMPLATES } from "../lib/templates";
 import { taskSignature } from "../lib/steps";
 import type { SystemOpKind, Task } from "../lib/types";
+import { tr } from "../lib/i18n";
 
 const STAGES = ["Basics", "When", "Steps", "Options", "Review"] as const;
+const STAGE_LABEL: Record<Stage, string> = { Basics: tr("Basics"), When: tr("When"), Steps: tr("Steps"), Options: tr("Options"), Review: tr("Review") };
 type Stage = (typeof STAGES)[number];
 
 /** Shared save flow: asks for approval when the executable steps changed. */
@@ -33,7 +35,7 @@ export function useSaveTask(onSaved: (t: Task) => void) {
     try {
       const saved = await api.saveTask(task, approve);
       qc.invalidateQueries({ queryKey: keys.tasks });
-      toast.success(saved.approved ? `Saved “${saved.name}”` : `Saved “${saved.name}”. It won't run until you approve it.`);
+      toast.success(saved.approved ? tr("Saved “{0}”", saved.name) : tr("Saved “{0}”. It won't run until you approve it.", saved.name));
       setReview(null);
       onSaved(saved);
     } catch (e) {
@@ -59,15 +61,15 @@ export function useSaveTask(onSaved: (t: Task) => void) {
     <Modal
       open={!!review}
       onClose={() => setReview(null)}
-      title="Approve what this task runs"
+      title={tr("Approve what this task runs")}
       width={660}
       footer={
         <>
           <Button variant="ghost" onClick={() => review && persist(review, false)} disabled={saving}>
-            Save without approving
+            {tr("Save without approving")}
           </Button>
           <Button variant="primary" icon={<ShieldCheck className="size-4" />} loading={saving} onClick={() => review && persist(review, true)}>
-            Approve and save
+            {tr("Approve and save")}
           </Button>
         </>
       }
@@ -82,14 +84,13 @@ export function useSaveTask(onSaved: (t: Task) => void) {
 export function UnreadableTask({ task, onBack }: { task: Task; onBack: () => void }) {
   return (
     <Page>
-      <PageHeader title={task.name} description="This task can't be opened" actions={<Button onClick={onBack}>Back</Button>} />
+      <PageHeader title={task.name} description={tr("This task can't be opened")} actions={<Button onClick={onBack}>{tr("Back")}</Button>} />
       <Panel className="max-w-[70ch] p-5">
         <p className="text-[14px]">
-          It was saved in a format this version of Smart Scheduler can't read, probably by a newer version. It is kept
-          exactly as it was and won't run.
+          {tr("It was saved in a format this version of Smart Scheduler can't read, probably by a newer version. It is kept exactly as it was and won't run.")}
         </p>
         <p className="mt-2 text-[13.5px] text-ink-2">
-          Update Smart Scheduler to use it again, or delete it from the Tasks page if you no longer need it.
+          {tr("Update Smart Scheduler to use it again, or delete it from the Tasks page if you no longer need it.")}
         </p>
         <pre data-selectable className="mt-4 overflow-auto rounded-md border border-line bg-sunken px-3 py-2 font-mono text-[11.5px] text-ink-2">
           {task.loadError}
@@ -103,9 +104,9 @@ export function UnreadableTask({ task, onBack }: { task: Task; onBack: () => voi
 export function ChangedElsewhere({ onReload }: { onReload: () => void }): ReactNode {
   return (
     <div className="mb-5 flex max-w-[860px] flex-wrap items-center gap-3 rounded-md border border-signal/40 bg-signal-soft px-3.5 py-2.5 text-[13px]">
-      <span className="flex-1">This task was changed somewhere else while you were editing. Saving replaces that version with yours.</span>
+      <span className="flex-1">{tr("This task was changed somewhere else while you were editing. Saving replaces that version with yours.")}</span>
       <Button size="sm" onClick={onReload}>
-        Discard mine and load it
+        {tr("Discard mine and load it")}
       </Button>
     </div>
   );
@@ -145,7 +146,7 @@ export function TaskEditor() {
   if (editing && !isLoading && existing === null) {
     return (
       <Page>
-        <PageHeader title="Task not found" description="It may have been deleted." actions={<Button onClick={() => navigate("/tasks")}>Back to tasks</Button>} />
+        <PageHeader title={tr("Task not found")} description={tr("It may have been deleted.")} actions={<Button onClick={() => navigate("/tasks")}>{tr("Back to tasks")}</Button>} />
       </Page>
     );
   }
@@ -158,7 +159,7 @@ export function TaskEditor() {
   if (!editing && !task) {
     return (
       <Page>
-        <PageHeader title="Create automation" description="Start from a ready-made automation and adjust it, or build your own." />
+        <PageHeader title={tr("Create automation")} description={tr("Start from a ready-made automation and adjust it, or build your own.")} />
         <div className="grid grid-cols-1 gap-3 px-8 md:grid-cols-2 xl:grid-cols-3">
           {TEMPLATES.map((t) => (
             <button
@@ -168,7 +169,7 @@ export function TaskEditor() {
                 start({ ...built, options: t.id === "blank" || !defaults ? { ...built.options, ...defaults } : built.options });
               }}
               className={clsx(
-                "flex gap-4 rounded-[10px] border p-5 text-left transition-colors",
+                "flex gap-4 rounded-[10px] border p-5 text-start transition-colors",
                 t.id === "blank" ? "border-dashed border-line-strong bg-transparent hover:border-signal" : "border-line bg-panel hover:border-signal",
               )}
             >
@@ -192,20 +193,20 @@ export function TaskEditor() {
   return (
     <Page>
       <PageHeader
-        title={editing ? `Edit “${existing?.name ?? ""}”` : task.name ? `New: ${task.name}` : "New automation"}
+        title={editing ? tr("Edit “{0}”", existing?.name ?? "") : task.name ? tr("New: {0}", task.name) : tr("New automation")}
         actions={
           <>
             {editing && (
               <Button icon={<Workflow className="size-4" />} onClick={() => navigate(`/workflows/${task.id}`)}>
-                Workflow builder
+                {tr("Workflow builder")}
               </Button>
             )}
             <Button variant="ghost" onClick={() => navigate(-1)}>
-              Cancel
+              {tr("Cancel")}
             </Button>
             {editing && (
               <Button variant="primary" icon={<Save className="size-4" />} loading={saving} onClick={() => save(task, existing ?? null)}>
-                Save changes
+                {tr("Save changes")}
               </Button>
             )}
           </>
@@ -215,7 +216,7 @@ export function TaskEditor() {
       <div className="px-8">
         {changedElsewhere && existing && <ChangedElsewhere onReload={() => start(existing)} />}
         {/* Stage rail: a real sequence, so it's numbered. */}
-        <ol className="mb-6 flex items-center gap-2" aria-label="Steps">
+        <ol className="mb-6 flex items-center gap-2" aria-label={tr("Steps")}>
           {STAGES.map((s, i) => {
             const done = i < stageIndex;
             const current = s === stage;
@@ -227,7 +228,7 @@ export function TaskEditor() {
                   onClick={() => setStage(s)}
                   aria-current={current ? "step" : undefined}
                   className={clsx(
-                    "flex items-center gap-2 rounded-full py-1 pr-3 pl-1 text-[13px] font-medium transition-colors disabled:cursor-not-allowed",
+                    "flex items-center gap-2 rounded-full py-1 pe-3 ps-1 text-[13px] font-medium transition-colors disabled:cursor-not-allowed",
                     current ? "bg-ink text-panel" : "text-ink-2 hover:text-ink disabled:hover:text-ink-2",
                   )}
                 >
@@ -239,7 +240,7 @@ export function TaskEditor() {
                   >
                     {done && !current ? <Check className="size-3.5" /> : i + 1}
                   </span>
-                  {s}
+                  {STAGE_LABEL[s]}
                 </button>
                 {i < STAGES.length - 1 && <span className="h-px w-6 bg-line-strong" />}
               </li>
@@ -249,18 +250,18 @@ export function TaskEditor() {
 
         {stage === "Basics" && (
           <Panel className="max-w-[720px] space-y-4 p-6">
-            <Field label="Name" htmlFor="task-name">
-              <Input id="task-name" autoFocus value={task.name} onChange={(e) => set({ name: e.target.value })} placeholder="e.g. Start my workday" maxLength={200} />
+            <Field label={tr("Name")} htmlFor="task-name">
+              <Input id="task-name" autoFocus value={task.name} onChange={(e) => set({ name: e.target.value })} placeholder={tr("e.g. Start my workday")} maxLength={200} />
             </Field>
-            <Field label="Description" hint="Optional. A note for future you about what this does and why.">
+            <Field label={tr("Description")} hint={tr("Optional. A note for future you about what this does and why.")}>
               <TextArea rows={3} value={task.description} onChange={(e) => set({ description: e.target.value })} />
             </Field>
-            <Field label="Tags" hint="Optional. Group tasks, for example by work and home.">
+            <Field label={tr("Tags")} hint={tr("Optional. Group tasks, for example by work and home.")}>
               <TagsInput value={task.tags ?? []} onChange={(tags) => set({ tags })} suggestions={tasks.flatMap((t) => t.tags ?? [])} />
             </Field>
             <div className="flex items-center gap-3 pt-1">
-              <Switch checked={task.enabled} onChange={(enabled) => set({ enabled })} label="Task is on" />
-              <span className="text-[13.5px]">{task.enabled ? "On: runs on its triggers once saved and approved" : "Off: saved, but never runs on its own"}</span>
+              <Switch checked={task.enabled} onChange={(enabled) => set({ enabled })} label={tr("Task is on")} />
+              <span className="text-[13.5px]">{task.enabled ? tr("On: runs on its triggers once saved and approved") : tr("Off: saved, but never runs on its own")}</span>
             </div>
           </Panel>
         )}
@@ -280,21 +281,21 @@ export function TaskEditor() {
 
         {stage === "Options" && (
           <Panel className="max-w-[720px] divide-y divide-line px-6 py-1">
-            <SettingRow title="Retry a failing step" description="Try a failed step again before giving up.">
+            <SettingRow title={tr("Retry a failing step")} description={tr("Try a failed step again before giving up.")}>
               <div className="flex items-center gap-2">
-                <NumberInput className="w-24" min={0} max={10} suffix="×" aria-label="How often to retry" value={task.options.retryCount} onChange={(retryCount) => set({ options: { ...task.options, retryCount } })} />
-                <span className="text-[13px] text-ink-2">every</span>
-                <NumberInput className="w-28" min={1} suffix="sec" aria-label="Seconds between retries" value={task.options.retryDelaySecs} onChange={(retryDelaySecs) => set({ options: { ...task.options, retryDelaySecs } })} />
+                <NumberInput className="w-24" min={0} max={10} suffix="×" aria-label={tr("How often to retry")} value={task.options.retryCount} onChange={(retryCount) => set({ options: { ...task.options, retryCount } })} />
+                <span className="text-[13px] text-ink-2">{tr("every")}</span>
+                <NumberInput className="w-28" min={1} suffix={tr("sec")} aria-label={tr("Seconds between retries")} value={task.options.retryDelaySecs} onChange={(retryDelaySecs) => set({ options: { ...task.options, retryDelaySecs } })} />
               </div>
             </SettingRow>
-            <SettingRow title="Run missed schedules" description="If the computer was off or asleep at a scheduled time, run once as soon as it's back.">
-              <Switch checked={task.options.runMissed} label="Run missed schedules" onChange={(runMissed) => set({ options: { ...task.options, runMissed } })} />
+            <SettingRow title={tr("Run missed schedules")} description={tr("If the computer was off or asleep at a scheduled time, run once as soon as it's back.")}>
+              <Switch checked={task.options.runMissed} label={tr("Run missed schedules")} onChange={(runMissed) => set({ options: { ...task.options, runMissed } })} />
             </SettingRow>
-            <SettingRow title="Allow overlapping runs" description="Off: if the previous run is still going, the new one is skipped.">
-              <Switch checked={task.options.allowOverlap} label="Allow overlapping runs" onChange={(allowOverlap) => set({ options: { ...task.options, allowOverlap } })} />
+            <SettingRow title={tr("Allow overlapping runs")} description={tr("Off: if the previous run is still going, the new one is skipped.")}>
+              <Switch checked={task.options.allowOverlap} label={tr("Allow overlapping runs")} onChange={(allowOverlap) => set({ options: { ...task.options, allowOverlap } })} />
             </SettingRow>
-            <SettingRow title="Time limit for a whole run" description="Stop the run, and anything it started, after this long. 0 = no limit.">
-              <NumberInput className="w-32" suffix="sec" aria-label="Time limit in seconds" value={task.options.timeoutSecs} onChange={(timeoutSecs) => set({ options: { ...task.options, timeoutSecs } })} />
+            <SettingRow title={tr("Time limit for a whole run")} description={tr("Stop the run, and anything it started, after this long. 0 = no limit.")}>
+              <NumberInput className="w-32" suffix={tr("sec")} aria-label={tr("Time limit in seconds")} value={task.options.timeoutSecs} onChange={(timeoutSecs) => set({ options: { ...task.options, timeoutSecs } })} />
             </SettingRow>
           </Panel>
         )}
@@ -303,20 +304,20 @@ export function TaskEditor() {
           <div className="grid max-w-[1000px] grid-cols-1 gap-6 lg:grid-cols-[300px_minmax(0,1fr)]">
             <Panel className="space-y-4 p-5 text-[13px]">
               <div>
-                <div className="text-[12px] text-ink-2">Name</div>
+                <div className="text-[12px] text-ink-2">{tr("Name")}</div>
                 <div className="font-semibold">{task.name}</div>
               </div>
               <div>
-                <div className="text-[12px] text-ink-2">Runs</div>
-                {task.triggers.length ? task.triggers.map((t, i) => <div key={i}>{describeTrigger(t)}</div>) : <div>Only when run manually</div>}
+                <div className="text-[12px] text-ink-2">{tr("Runs")}</div>
+                {task.triggers.length ? task.triggers.map((t, i) => <div key={i}>{describeTrigger(t)}</div>) : <div>{tr("Only when run manually")}</div>}
               </div>
               <div>
-                <div className="text-[12px] text-ink-2">If a step fails</div>
-                <div>{task.options.retryCount ? `Retry ${task.options.retryCount}× every ${task.options.retryDelaySecs} s` : "Stop the run"}</div>
-                {!!task.onFailure?.length && <div>Then run {task.onFailure.length} step(s)</div>}
+                <div className="text-[12px] text-ink-2">{tr("If a step fails")}</div>
+                <div>{task.options.retryCount ? tr("Retry {0}× every {1} s", task.options.retryCount, task.options.retryDelaySecs) : tr("Stop the run")}</div>
+                {!!task.onFailure?.length && <div>{tr("Then run {0} step(s)", task.onFailure.length)}</div>}
               </div>
               <Checkbox checked={task.enabled} onChange={(enabled) => set({ enabled })}>
-                Turn the task on
+                {tr("Turn the task on")}
               </Checkbox>
             </Panel>
             <Panel className="p-5">
@@ -327,20 +328,20 @@ export function TaskEditor() {
 
         {!editing && (
           <div className="mt-8 flex max-w-[1000px] items-center justify-between border-t border-line pt-5">
-            <Button variant="ghost" icon={<ChevronLeft className="size-4" />} disabled={stageIndex === 0} onClick={() => setStage(STAGES[stageIndex - 1])}>
-              Back
+            <Button variant="ghost" icon={<ChevronLeft className="size-4 rtl:rotate-180" />} disabled={stageIndex === 0} onClick={() => setStage(STAGES[stageIndex - 1])}>
+              {tr("Back")}
             </Button>
             {stage !== "Review" ? (
               <Button variant="primary" disabled={!canNext} onClick={() => setStage(STAGES[stageIndex + 1])}>
-                Continue <ChevronRight className="size-4" />
+                {tr("Continue")}{" "}<ChevronRight className="size-4 rtl:rotate-180" />
               </Button>
             ) : (
               <div className="flex gap-2">
                 <Button variant="ghost" disabled={saving} onClick={() => persist(task, false)}>
-                  Save without approving
+                  {tr("Save without approving")}
                 </Button>
                 <Button variant="primary" icon={<ShieldCheck className="size-4" />} loading={saving} onClick={() => persist(task, true)}>
-                  Approve and save
+                  {tr("Approve and save")}
                 </Button>
               </div>
             )}

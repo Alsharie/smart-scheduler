@@ -7,6 +7,7 @@ import { relative } from "../lib/format";
 import { keys, queryClient, useEngineStatus, useUpdate } from "../lib/queries";
 import type { UpdateProgress } from "../lib/types";
 import { Button, ConfirmDialog, SettingRow, Switch } from "./ui";
+import { tr } from "../lib/i18n";
 
 function mb(bytes: number) {
   return `${(bytes / 1_048_576).toFixed(1)} MB`;
@@ -40,7 +41,7 @@ export function UpdatesSection({
     try {
       const result = await api.checkForUpdate();
       queryClient.setQueryData(keys.update, result);
-      if (!result.available) toast.success("Smart Scheduler is up to date");
+      if (!result.available) toast.success(tr("Smart Scheduler is up to date"));
     } catch (e) {
       toast.error(errorText(e));
     }
@@ -62,19 +63,19 @@ export function UpdatesSection({
   const pct = progress?.total ? Math.min(100, Math.round((progress.downloaded / progress.total) * 100)) : null;
 
   let statusLine: string;
-  if (info?.checking) statusLine = "Checking…";
+  if (info?.checking) statusLine = tr("Checking…");
   else if (info?.error) statusLine = info.error;
-  else if (available) statusLine = `Version ${available.version} is available.`;
-  else if (info?.lastChecked) statusLine = `Up to date. Last checked ${relative(info.lastChecked)}.`;
-  else statusLine = "Not checked yet.";
+  else if (available) statusLine = tr("Version {0} is available.", available.version);
+  else if (info?.lastChecked) statusLine = tr("Up to date. Last checked {0}.", relative(info.lastChecked));
+  else statusLine = tr("Not checked yet.");
 
   return (
     <>
       {wrap(
         <>
-          <SettingRow title={`Smart Scheduler ${info?.currentVersion ?? ""}`} description={statusLine}>
+          <SettingRow title={tr("Smart Scheduler {0}", info?.currentVersion ?? "")} description={statusLine}>
             <Button icon={<RefreshCw className="size-4" />} loading={info?.checking} disabled={installing} onClick={check}>
-              Check now
+              {tr("Check now")}
             </Button>
           </SettingRow>
           {available && (
@@ -82,8 +83,8 @@ export function UpdatesSection({
               <div className="flex items-start justify-between gap-4">
                 <div className="min-w-0">
                   <p className="text-[14px] font-semibold">
-                    Version {available.version}
-                    {available.date && <span className="ml-2 font-normal text-ink-3">{available.date}</span>}
+                    {tr("Version {0}", available.version)}
+                    {available.date && <bdi className="ms-2 font-normal text-ink-3">{available.date}</bdi>}
                   </p>
                   {available.notes && (
                     <p data-selectable className="mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap text-[13px] text-ink-2">
@@ -92,7 +93,7 @@ export function UpdatesSection({
                   )}
                 </div>
                 <Button variant="primary" icon={<Download className="size-4" />} loading={installing} onClick={() => setConfirm(true)}>
-                  Install and restart
+                  {tr("Install and restart")}
                 </Button>
               </div>
               {progress && (
@@ -105,35 +106,34 @@ export function UpdatesSection({
                   </div>
                   <p className="mt-1.5 text-[12px] text-ink-3">
                     {pct === null
-                      ? `Downloading… ${mb(progress.downloaded)}`
+                      ? tr("Downloading… {0}", mb(progress.downloaded))
                       : pct < 100
-                        ? `Downloading… ${mb(progress.downloaded)} of ${mb(progress.total!)}`
-                        : "Verifying and starting the installer…"}
+                        ? tr("Downloading… {0} of {1}", mb(progress.downloaded), mb(progress.total!))
+                        : tr("Verifying and starting the installer…")}
                   </p>
                 </div>
               )}
             </div>
           )}
-          <SettingRow title="Check for updates automatically" description="On startup and once a day. You choose when to install.">
-            <Switch checked={autoCheck} label="Check for updates automatically" onChange={onAutoCheck} />
+          <SettingRow title={tr("Check for updates automatically")} description={tr("On startup and once a day. You choose when to install.")}>
+            <Switch checked={autoCheck} label={tr("Check for updates automatically")} onChange={onAutoCheck} />
           </SettingRow>
         </>,
       )}
       <ConfirmDialog
         open={confirm}
-        title={`Install version ${available?.version ?? ""}?`}
-        confirmLabel="Install and restart"
+        title={tr("Install version {0}?", available?.version ?? "")}
+        confirmLabel={tr("Install and restart")}
         tone="primary"
         onClose={() => setConfirm(false)}
         onConfirm={install}
       >
         <p>
-          Smart Scheduler downloads the update, checks its signature, then closes and installs it. It starts again on its
-          own in a few seconds.
+          {tr("Smart Scheduler downloads the update, checks its signature, then closes and installs it. It starts again on its own in a few seconds.")}
         </p>
         {running > 0 && (
           <p className="mt-3 font-medium text-bad">
-            {running} automation{running === 1 ? " is" : "s are"} running now and will be stopped.
+            {tr("{0} automation{1} running now and will be stopped.", running, running === 1 ? tr(" is") : tr("s are"))}
           </p>
         )}
       </ConfirmDialog>

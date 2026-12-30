@@ -9,6 +9,7 @@ import { cloneStep, findStep, laneStart, laneSteps, lanesOf, withLane } from "..
 import { SYSTEM_GROUPS, SYSTEM_OPS } from "../lib/systemActions";
 import type { Action, ActionType, Step, SystemOpKind, Task, Trigger } from "../lib/types";
 import { IconButton, Modal, Switch, Tag } from "./ui";
+import { groupLabel, tr } from "../lib/i18n";
 
 interface PickItem {
   key: string;
@@ -72,20 +73,20 @@ export function ActionPicker({
     .filter(([, , items]) => items.length > 0);
 
   return (
-    <Modal open={open} onClose={onClose} title="Add a step" width={760}>
+    <Modal open={open} onClose={onClose} title={tr("Add a step")} width={760}>
       <div className="sticky top-0 z-10 -mx-6 mb-4 bg-panel px-6 pb-3">
         <div className="relative">
-          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-3" />
-          <input autoFocus className="field-input pl-9" placeholder="Search actions: volume, shut down, copy files…" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <Search className="pointer-events-none absolute top-1/2 start-3 size-4 -translate-y-1/2 text-ink-3" />
+          <input autoFocus className="field-input ps-9" placeholder={tr("Search actions: volume, shut down, copy files…")} value={query} onChange={(e) => setQuery(e.target.value)} />
         </div>
       </div>
       <div className="space-y-5">
         {sections.map(([kind, g, items], i) => (
           <section key={g}>
             {(i === 0 || sections[i - 1][0] !== kind) && (
-              <h3 className="mb-3 text-[14px] text-ink">{kind === "Prebuilt" ? "Prebuilt actions" : "Build your own"}</h3>
+              <h3 className="mb-3 text-[14px] text-ink">{kind === "Prebuilt" ? tr("Prebuilt actions") : tr("Build your own")}</h3>
             )}
-            <h4 className="mb-2 text-[12.5px] font-semibold text-ink-2">{g}</h4>
+            <h4 className="mb-2 text-[12.5px] font-semibold text-ink-2">{groupLabel(g)}</h4>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               {items.map((m) => (
                 <button
@@ -95,7 +96,7 @@ export function ActionPicker({
                     setQuery("");
                     onClose();
                   }}
-                  className="flex items-start gap-3 rounded-lg border border-line bg-panel p-3 text-left transition-colors hover:border-signal hover:bg-signal-soft/40"
+                  className="flex items-start gap-3 rounded-lg border border-line bg-panel p-3 text-start transition-colors hover:border-signal hover:bg-signal-soft/40"
                 >
                   <m.icon className="mt-0.5 size-[18px] shrink-0 text-ink-2" strokeWidth={1.8} />
                   <span>
@@ -107,7 +108,7 @@ export function ActionPicker({
             </div>
           </section>
         ))}
-        {sections.length === 0 && <p className="py-6 text-center text-[13px] text-ink-2">No action matches “{query}”.</p>}
+        {sections.length === 0 && <p className="py-6 text-center text-[13px] text-ink-2">{tr("No action matches “{0}”.", query)}</p>}
       </div>
     </Modal>
   );
@@ -173,7 +174,7 @@ function StepNode({
         }}
         onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && e.target === e.currentTarget && (e.preventDefault(), list.onSelect(step.id))}
         className={clsx(
-          "group relative flex items-start gap-3 rounded-[10px] border bg-panel py-3 pr-3 pl-2 transition-[border-color,box-shadow]",
+          "group relative flex items-start gap-3 rounded-[10px] border bg-panel py-3 pe-3 ps-2 transition-[border-color,box-shadow]",
           selected ? "border-signal shadow-[0_0_0_3px_var(--signal-soft)]" : "border-line hover:border-line-strong",
           isDragging && "shadow-pop",
           !step.enabled && "opacity-55",
@@ -182,7 +183,7 @@ function StepNode({
         <button
           {...attributes}
           {...listeners}
-          aria-label={`Reorder step ${number}`}
+          aria-label={tr("Reorder step {0}", number)}
           className="mt-1 cursor-grab touch-none rounded p-0.5 text-ink-3 hover:text-ink active:cursor-grabbing"
           onClick={(e) => e.stopPropagation()}
         >
@@ -205,35 +206,35 @@ function StepNode({
                   {describeCheck(step.condition)}
                 </Tag>
               )}
-              {step.continueOnError && <Tag>Continues on error</Tag>}
+              {step.continueOnError && <Tag>{tr("Continues on error")}</Tag>}
               {meta.risk === "destructive" && (
                 <Tag tone="bad">
                   <ShieldAlert className="size-3" />
-                  {step.action.type === "service" ? "System change" : "Deletes data"}
+                  {step.action.type === "service" ? tr("System change") : tr("Deletes data")}
                 </Tag>
               )}
-              {meta.risk === "disruptive" && <Tag tone="signal">Interrupts work</Tag>}
+              {meta.risk === "disruptive" && <Tag tone="signal">{tr("Interrupts work")}</Tag>}
             </div>
           )}
         </div>
         <div className="flex items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
-          <Switch size="sm" checked={step.enabled} label={step.enabled ? "Disable step" : "Enable step"} onChange={(enabled) => onChange({ ...step, enabled })} />
-          <IconButton label="Duplicate step" onClick={onDuplicate} className="hidden group-focus-within:inline-flex group-hover:inline-flex">
+          <Switch size="sm" checked={step.enabled} label={step.enabled ? tr("Disable step") : tr("Enable step")} onChange={(enabled) => onChange({ ...step, enabled })} />
+          <IconButton label={tr("Duplicate step")} onClick={onDuplicate} className="hidden group-focus-within:inline-flex group-hover:inline-flex">
             <CopyPlus className="size-4" />
           </IconButton>
-          <IconButton label="Delete step" tone="danger" onClick={onRemove} className="hidden group-focus-within:inline-flex group-hover:inline-flex">
+          <IconButton label={tr("Delete step")} tone="danger" onClick={onRemove} className="hidden group-focus-within:inline-flex group-hover:inline-flex">
             <Trash2 className="size-4" />
           </IconButton>
         </div>
       </div>
 
       {lanes.length > 0 && (
-        <div className={clsx("mt-1 ml-5 space-y-1 border-l-2 pl-4", selected ? "border-signal/60" : "border-line-strong", !step.enabled && "opacity-55")}>
+        <div className={clsx("mt-1 ms-5 space-y-1 border-s-2 ps-4", selected ? "border-signal/60" : "border-line-strong", !step.enabled && "opacity-55")}>
           {lanes.map((lane) => (
-            <section key={lane.key} aria-label={`${lane.label} steps of step ${number}`} className="pt-2">
+            <section key={lane.key} aria-label={tr("{0} steps of step {1}", lane.label, number)} className="pt-2">
               <div className="mb-0.5 flex items-center gap-2">
                 <span className="rounded bg-sunken px-1.5 py-0.5 text-[11.5px] font-semibold tracking-wide text-ink-2 uppercase">{lane.label}</span>
-                {lane.key === "steps" && <span className="text-[11.5px] text-ink-3">Use {"{{item}}"} for the current file or line</span>}
+                {lane.key === "steps" && <span className="text-[11.5px] text-ink-3">{tr("Use {{item}} for the current file or line")}</span>}
               </div>
               <StepList
                 {...list}
@@ -242,7 +243,7 @@ function StepNode({
                 numberPrefix={`${number}.`}
                 numberOffset={laneStart(step.action, lane.key)}
                 depth={list.depth + 1}
-                emptyLabel={lane.key === "elseSteps" ? "Add a step (optional)" : "Add a step"}
+                emptyLabel={lane.key === "elseSteps" ? tr("Add a step (optional)") : tr("Add a step")}
               />
             </section>
           ))}
@@ -278,7 +279,7 @@ function StepList({ steps, onChange, selectedId, onSelect, tasks, numberPrefix, 
 
   return (
     <div className="group/pipe">
-      {(!nested || steps.length > 0) && <Insert label={`Add a step at the start${where ? " " + where : ""}`} onClick={() => setPickerAt(0)} />}
+      {(!nested || steps.length > 0) && <Insert label={tr("Add a step at the start{0}", where ? " " + where : "")} onClick={() => setPickerAt(0)} />}
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
         <SortableContext items={steps.map((s) => s.id)} strategy={verticalListSortingStrategy}>
           {steps.map((s, i) => (
@@ -301,7 +302,7 @@ function StepList({ steps, onChange, selectedId, onSelect, tasks, numberPrefix, 
                   onSelect(copy.id);
                 }}
               />
-              <Insert label={`Add a step after step ${numberPrefix}${numberOffset + i + 1}`} onClick={() => setPickerAt(i + 1)} />
+              <Insert label={tr("Add a step after step {0}{1}", numberPrefix, numberOffset + i + 1)} onClick={() => setPickerAt(i + 1)} />
             </div>
           ))}
         </SortableContext>
@@ -310,14 +311,14 @@ function StepList({ steps, onChange, selectedId, onSelect, tasks, numberPrefix, 
       <button
         onClick={() => setPickerAt(steps.length)}
         className={clsx(
-          "relative flex w-full items-center gap-3 rounded-[10px] border border-dashed border-line-strong bg-panel text-left font-medium text-ink-2 transition-colors hover:border-signal hover:text-ink",
+          "relative flex w-full items-center gap-3 rounded-[10px] border border-dashed border-line-strong bg-panel text-start font-medium text-ink-2 transition-colors hover:border-signal hover:text-ink",
           nested ? "px-2.5 py-2 text-[12.5px]" : "px-3 py-3 text-[13.5px]",
         )}
       >
-        <span className={clsx("flex items-center justify-center rounded-lg bg-sunken", nested ? "size-6" : "ml-6 size-8")}>
+        <span className={clsx("flex items-center justify-center rounded-lg bg-sunken", nested ? "size-6" : "ms-6 size-8")}>
           <Plus className={nested ? "size-3.5" : "size-4"} />
         </span>
-        {steps.length ? "Add a step" : (emptyLabel ?? "Add the first step")}
+        {steps.length ? tr("Add a step") : (emptyLabel ?? tr("Add the first step"))}
       </button>
 
       <ActionPicker
@@ -356,17 +357,17 @@ export function StepPipeline({
   return (
     <div className="relative">
       {/* Spine */}
-      <div className="absolute top-5 bottom-5 left-[27px] w-0.5 bg-line" aria-hidden />
+      <div className="absolute top-5 bottom-5 start-[27px] w-0.5 bg-line" aria-hidden />
 
       {triggers && (
         <div className="relative flex items-start gap-3 rounded-[10px] border border-dashed border-line-strong bg-sunken px-3 py-3">
-          <div className="ml-6 flex size-8 shrink-0 items-center justify-center rounded-lg bg-signal text-signal-ink">
+          <div className="ms-6 flex size-8 shrink-0 items-center justify-center rounded-lg bg-signal text-signal-ink">
             <Zap className="size-[17px]" />
           </div>
           <div className="min-w-0">
-            <div className="text-[13.5px] font-semibold">Starts</div>
+            <div className="text-[13.5px] font-semibold">{tr("Starts")}</div>
             <p className="text-[12.5px] text-ink-2">
-              {triggers.length === 0 ? "Only when run manually or by another workflow" : triggers.map(describeTrigger).join(" · or ")}
+              {triggers.length === 0 ? tr("Only when run manually or by another workflow") : triggers.map(describeTrigger).join(" · or ")}
             </p>
           </div>
         </div>
@@ -376,10 +377,10 @@ export function StepPipeline({
 
       {steps.length > 0 && (
         <div className="relative mt-7 flex items-center gap-3 px-3 text-[12.5px] text-ink-3">
-          <span className="ml-6 flex size-8 items-center justify-center rounded-full border border-line bg-panel">
+          <span className="ms-6 flex size-8 items-center justify-center rounded-full border border-line bg-panel">
             <Flag className="size-3.5" />
           </span>
-          Done. The run is logged in Execution history.
+          {tr("Done. The run is logged in Execution history.")}
         </div>
       )}
     </div>

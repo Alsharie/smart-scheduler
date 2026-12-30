@@ -518,17 +518,20 @@ impl Engine {
         match status {
             RunStatus::Failed if s.notify_on_failure => {
                 inner.host.notify(
-                    &format!("“{}” failed", task.name),
-                    error.as_deref().unwrap_or("See execution history for details"),
+                    &s.pick(format!("“{}” failed", task.name), format!("فشلت «{}»", task.name)),
+                    error.as_deref().unwrap_or(s.pick("See execution history for details", "التفاصيل في سجل التنفيذ")),
                 );
             }
             RunStatus::Partial if s.notify_on_failure => {
-                inner
-                    .host
-                    .notify(&format!("“{}” finished with errors", task.name), error.as_deref().unwrap_or(&summary));
+                inner.host.notify(
+                    &s.pick(format!("“{}” finished with errors", task.name), format!("انتهت «{}» مع أخطاء", task.name)),
+                    error.as_deref().unwrap_or(&summary),
+                );
             }
             RunStatus::Success | RunStatus::Partial if s.notify_on_success => {
-                inner.host.notify(&format!("“{}” finished", task.name), &summary);
+                inner
+                    .host
+                    .notify(&s.pick(format!("“{}” finished", task.name), format!("انتهت «{}»", task.name)), &summary);
             }
             _ => {}
         }
@@ -828,9 +831,14 @@ impl Engine {
             &format!("Emergency stop: cancelled {n} running automation(s) and paused all schedules"),
             None,
         );
-        self.inner
-            .host
-            .notify("Emergency stop", &format!("Stopped {n} running automation(s). All automations are paused."));
+        let s = self.settings();
+        self.inner.host.notify(
+            s.pick("Emergency stop", "إيقاف طارئ"),
+            &s.pick(
+                format!("Stopped {n} running automation(s). All automations are paused."),
+                format!("عدد المهام التي أُوقفت: {n}. كل المهام متوقفة مؤقتًا الآن."),
+            ),
+        );
         Ok(n)
     }
 

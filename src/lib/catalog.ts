@@ -47,6 +47,7 @@ import {
 import type { Action, ActionType, Check, CompareOp, ControlTarget, Step, Task, Trigger, TriggerType, WindowTarget } from "./types";
 import { formatTime, localNow } from "./format";
 import { SYSTEM_OPS, describeSystemOp } from "./systemActions";
+import { locale, tr } from "./i18n";
 
 export const isWindows = navigator.userAgent.includes("Windows");
 
@@ -65,221 +66,221 @@ export interface ActionMeta {
 
 export const ACTIONS: Record<ActionType, ActionMeta> = {
   openApp: {
-    label: "Open an application",
-    hint: "Launch a program, document or shortcut",
+    label: tr("Open an application"),
+    hint: tr("Launch a program, document or shortcut"),
     icon: AppWindow,
     group: "Apps & web",
     risk: "executes",
     make: () => ({ type: "openApp", path: "", args: "", workingDir: "" }),
   },
   closeApp: {
-    label: "Close an application",
-    hint: "Close every window of a program",
+    label: tr("Close an application"),
+    hint: tr("Close every window of a program"),
     icon: XSquare,
     group: "Apps & web",
     risk: "changes",
     make: () => ({ type: "closeApp", process: "", force: false }),
   },
   openUrl: {
-    label: "Open a website",
-    hint: "Open a URL in your default browser",
+    label: tr("Open a website"),
+    hint: tr("Open a URL in your default browser"),
     icon: Globe,
     group: "Apps & web",
     risk: "safe",
     make: () => ({ type: "openUrl", url: "https://" }),
   },
   runCommand: {
-    label: "Run a command",
-    hint: "PowerShell or Command Prompt",
+    label: tr("Run a command"),
+    hint: tr("PowerShell or Command Prompt"),
     icon: SquareTerminal,
     group: "Run code",
     risk: "executes",
     make: () => ({ type: "runCommand", command: "", shell: isWindows ? "powerShell" : "bash", workingDir: "", timeoutSecs: 300 }),
   },
   runScript: {
-    label: "Run a script",
-    hint: ".ps1, .bat, .py, .js, .sh",
+    label: tr("Run a script"),
+    hint: tr(".ps1, .bat, .py, .js, .sh"),
     icon: ScrollText,
     group: "Run code",
     risk: "executes",
     make: () => ({ type: "runScript", path: "", args: "", interpreter: "auto", workingDir: "", timeoutSecs: 600 }),
   },
   createFile: {
-    label: "Create a file",
-    hint: "Write text to a new file",
+    label: tr("Create a file"),
+    hint: tr("Write text to a new file"),
     icon: FilePlus2,
     group: "Files",
     risk: "changes",
     make: () => ({ type: "createFile", path: "", content: "", overwrite: false }),
   },
   createFolder: {
-    label: "Create a folder",
-    hint: "Including missing parent folders",
+    label: tr("Create a folder"),
+    hint: tr("Including missing parent folders"),
     icon: FolderPlus,
     group: "Files",
     risk: "changes",
     make: () => ({ type: "createFolder", path: "" }),
   },
   copyPath: {
-    label: "Copy files",
-    hint: "Files, folders or a *.pattern",
+    label: tr("Copy files"),
+    hint: tr("Files, folders or a *.pattern"),
     icon: Copy,
     group: "Files",
     risk: "changes",
     make: () => ({ type: "copyPath", source: "", destination: "", overwrite: false }),
   },
   movePath: {
-    label: "Move files",
-    hint: "Files, folders or a *.pattern",
+    label: tr("Move files"),
+    hint: tr("Files, folders or a *.pattern"),
     icon: FolderInput,
     group: "Files",
     risk: "changes",
     make: () => ({ type: "movePath", source: "", destination: "", overwrite: false }),
   },
   renamePath: {
-    label: "Rename a file",
-    hint: "Give a file or folder a new name",
+    label: tr("Rename a file"),
+    hint: tr("Give a file or folder a new name"),
     icon: PencilLine,
     group: "Files",
     risk: "changes",
     make: () => ({ type: "renamePath", path: "", newName: "" }),
   },
   deletePath: {
-    label: "Delete files",
-    hint: "To the Recycle Bin by default",
+    label: tr("Delete files"),
+    hint: tr("To the Recycle Bin by default"),
     icon: Trash2,
     group: "Files",
     risk: "destructive",
     make: () => ({ type: "deletePath", path: "", recursive: false, permanent: false, olderThanDays: 0 }),
   },
   notify: {
-    label: "Show a notification",
-    hint: "A desktop notification",
+    label: tr("Show a notification"),
+    hint: tr("A desktop notification"),
     icon: Bell,
     group: "Feedback",
     risk: "safe",
     make: () => ({ type: "notify", title: "", message: "" }),
   },
   playSound: {
-    label: "Play a sound",
-    hint: "A chime or an audio file",
+    label: tr("Play a sound"),
+    hint: tr("A chime or an audio file"),
     icon: Volume2,
     group: "Feedback",
     risk: "safe",
     make: () => ({ type: "playSound", path: "" }),
   },
   wait: {
-    label: "Wait",
-    hint: "Pause before the next step",
+    label: tr("Wait"),
+    hint: tr("Pause before the next step"),
     icon: Hourglass,
     group: "Flow & system",
     risk: "safe",
     make: () => ({ type: "wait", seconds: 10 }),
   },
   runTask: {
-    label: "Run another workflow",
-    hint: "Reuse another task's steps",
+    label: tr("Run another workflow"),
+    hint: tr("Reuse another task's steps"),
     icon: Workflow,
     group: "Flow & system",
     risk: "executes",
     make: () => ({ type: "runTask", taskId: "" }),
   },
   system: {
-    label: "Prebuilt action",
-    hint: "Power, sound, display and more",
+    label: tr("Prebuilt action"),
+    hint: tr("Power, sound, display and more"),
     icon: Zap,
     group: "Flow & system",
     risk: "changes",
     make: () => ({ type: "system", op: { kind: "lockScreen" } }),
   },
   httpRequest: {
-    label: "Send a web request",
-    hint: "Call an API or webhook",
+    label: tr("Send a web request"),
+    hint: tr("Call an API or webhook"),
     icon: Send,
     group: "Apps & web",
     risk: "changes",
     make: () => ({ type: "httpRequest", method: "GET", url: "https://", headers: "", body: "", timeoutSecs: 30, failOnErrorStatus: true, saveTo: "" }),
   },
   ask: {
-    label: "Ask me",
-    hint: "A question with buttons or a text box",
+    label: tr("Ask me"),
+    hint: tr("A question with buttons or a text box"),
     icon: MessageCircleQuestionMark,
     group: "Logic",
     risk: "safe",
-    make: () => ({ type: "ask", title: "Continue?", message: "", choices: ["Yes", "No"], input: false, defaultAnswer: "", timeoutSecs: 0 }),
+    make: () => ({ type: "ask", title: tr("Continue?"), message: "", choices: [tr("Yes"), tr("No")], input: false, defaultAnswer: "", timeoutSecs: 0 }),
   },
   if: {
-    label: "If / otherwise",
-    hint: "Run different steps depending on a condition",
+    label: tr("If / otherwise"),
+    hint: tr("Run different steps depending on a condition"),
     icon: Split,
     group: "Logic",
     risk: "safe",
     make: () => ({
       type: "if",
-      when: { type: "compare", left: "{{prev.output}}", op: "equals", right: "Yes", negate: false },
+      when: { type: "compare", left: "{{prev.output}}", op: "equals", right: tr("Yes"), negate: false },
       thenSteps: [],
       elseSteps: [],
     }),
   },
   forEach: {
-    label: "For each",
-    hint: "Repeat steps for every file or line",
+    label: tr("For each"),
+    hint: tr("Repeat steps for every file or line"),
     icon: Repeat2,
     group: "Logic",
     risk: "safe",
     make: () => ({ type: "forEach", source: { kind: "files", folder: "", pattern: "", recursive: false, includeFolders: false }, steps: [], maxItems: 1000 }),
   },
   zip: {
-    label: "Zip files",
-    hint: "Compress files or a folder into a .zip",
+    label: tr("Zip files"),
+    hint: tr("Compress files or a folder into a .zip"),
     icon: FileArchive,
     group: "Files",
     risk: "changes",
     make: () => ({ type: "zip", source: "", destination: "", overwrite: false }),
   },
   unzip: {
-    label: "Unzip an archive",
-    hint: "Extract a .zip into a folder",
+    label: tr("Unzip an archive"),
+    hint: tr("Extract a .zip into a folder"),
     icon: PackageOpen,
     group: "Files",
     risk: "changes",
     make: () => ({ type: "unzip", archive: "", destination: "", overwrite: false }),
   },
   showApp: {
-    label: "Show an app",
-    hint: "From the taskbar, the tray, or start it",
+    label: tr("Show an app"),
+    hint: tr("From the taskbar, the tray, or start it"),
     icon: AppWindowMac,
     group: "Control other apps",
     risk: "changes",
     make: () => ({ type: "showApp", window: { process: "", title: "" }, launch: "" }),
   },
   useControl: {
-    label: "Use a button or field",
-    hint: "Finds it wherever the app is, and presses it",
+    label: tr("Use a button or field"),
+    hint: tr("Finds it wherever the app is, and presses it"),
     icon: MousePointerClick,
     group: "Control other apps",
     risk: "disruptive",
     make: () => ({ type: "useControl", window: { process: "", title: "" }, launch: "", control: { id: "", name: "", kind: "" }, op: "click", text: "", timeoutSecs: 10 }),
   },
   mouse: {
-    label: "Move or click the mouse",
-    hint: "At a point on the screen or in a window",
+    label: tr("Move or click the mouse"),
+    hint: tr("At a point on the screen or in a window"),
     icon: MousePointer2,
     group: "Control other apps",
     risk: "disruptive",
     make: () => ({ type: "mouse", op: "click", x: 0, y: 0, window: { process: "", title: "" } }),
   },
   keyboard: {
-    label: "Type or press keys",
-    hint: "Text or shortcuts like Ctrl+S",
+    label: tr("Type or press keys"),
+    hint: tr("Text or shortcuts like Ctrl+S"),
     icon: Keyboard,
     group: "Control other apps",
     risk: "disruptive",
     make: () => ({ type: "keyboard", op: "press", value: "", window: { process: "", title: "" } }),
   },
   service: {
-    label: "Start or stop a service",
-    hint: "Approved Windows services only",
+    label: tr("Start or stop a service"),
+    hint: tr("Approved Windows services only"),
     icon: Server,
     group: "Flow & system",
     risk: "destructive",
@@ -312,106 +313,106 @@ export function actionMeta(a: Action): { label: string; icon: LucideIcon; risk: 
 
 /** Kinds of controls the engine tells apart (KINDS in platform/ui_windows.rs). */
 export const CONTROL_KINDS: Record<string, string> = {
-  button: "Button",
-  checkbox: "Checkbox",
-  combobox: "Drop-down",
-  edit: "Text field",
-  image: "Image",
-  link: "Link",
-  listitem: "List item",
-  menuitem: "Menu item",
-  radio: "Radio button",
-  splitbutton: "Split button",
-  tab: "Tab",
-  text: "Text",
-  treeitem: "Tree item",
+  button: tr("Button"),
+  checkbox: tr("Checkbox"),
+  combobox: tr("Drop-down"),
+  edit: tr("Text field"),
+  image: tr("Image"),
+  link: tr("Link"),
+  listitem: tr("List item"),
+  menuitem: tr("Menu item"),
+  radio: tr("Radio button"),
+  splitbutton: tr("Split button"),
+  tab: tr("Tab"),
+  text: tr("Text"),
+  treeitem: tr("Tree item"),
 };
 
-const windowText = (w: WindowTarget) => `${w.process || "…"}${w.title ? ` (window “${w.title}”)` : ""}`;
+const windowText = (w: WindowTarget) => `${w.process || "…"}${w.title ? tr(" (window “{0}”)", w.title) : ""}`;
 
 function controlText(c: ControlTarget): string {
-  const kind = (CONTROL_KINDS[c.kind] ?? "item").toLowerCase();
-  if (c.picture && (c.pictureOnly || !(c.name || c.id))) return `${kind} in the picture`;
+  const kind = (CONTROL_KINDS[c.kind] ?? tr("item")).toLowerCase();
+  if (c.picture && (c.pictureOnly || !(c.name || c.id))) return tr("{0} in the picture", kind);
   if (!c.name && !c.id) return `${kind} …`;
   return `${kind}${c.name ? ` “${c.name}”` : ""}${c.id ? ` [${c.id}]` : ""}`;
 }
 
-const shellName = { powerShell: "PowerShell", cmd: "Command Prompt", sh: "sh", bash: "bash" } as const;
+const shellName = { powerShell: "PowerShell", cmd: tr("Command Prompt"), sh: "sh", bash: "bash" } as const;
 
 /** Exact, human-readable statement of what an action will do. */
 export function describeAction(a: Action, tasks?: Task[]): string {
   switch (a.type) {
     case "openApp":
-      return `Open ${a.path || "…"}${a.args ? ` ${a.args}` : ""}`;
+      return tr("Open {0}{1}", a.path || "…", a.args ? ` ${a.args}` : "");
     case "closeApp":
-      return `${a.force ? "Force-close" : "Close"} ${a.process || "…"}`;
+      return `${a.force ? tr("Force-close") : tr("Close")} ${a.process || "…"}`;
     case "openUrl":
-      return `Open ${a.url}`;
+      return tr("Open {0}", a.url);
     case "runCommand":
       return `${shellName[a.shell]}: ${a.command || "…"}`;
     case "runScript":
-      return `Run ${a.path || "…"}${a.args ? ` ${a.args}` : ""}`;
+      return tr("Run {0}{1}", a.path || "…", a.args ? ` ${a.args}` : "");
     case "createFile":
-      return `Create ${a.path || "…"}${a.overwrite ? " (overwrite)" : ""}`;
+      return tr("Create {0}{1}", a.path || "…", a.overwrite ? tr(" (overwrite)") : "");
     case "createFolder":
-      return `Create folder ${a.path || "…"}`;
+      return tr("Create folder {0}", a.path || "…");
     case "copyPath":
-      return `Copy ${a.source || "…"} to ${a.destination || "…"}`;
+      return tr("Copy {0} to {1}", a.source || "…", a.destination || "…");
     case "movePath":
-      return `Move ${a.source || "…"} to ${a.destination || "…"}`;
+      return tr("Move {0} to {1}", a.source || "…", a.destination || "…");
     case "renamePath":
-      return `Rename ${a.path || "…"} to ${a.newName || "…"}`;
+      return tr("Rename {0} to {1}", a.path || "…", a.newName || "…");
     case "deletePath":
-      return `Delete ${a.path || "…"}${a.olderThanDays ? ` older than ${a.olderThanDays} days` : ""}${a.permanent ? ", permanently" : " to the Recycle Bin"}`;
+      return tr("Delete {0}{1}{2}", a.path || "…", a.olderThanDays ? tr(" older than {0} days", a.olderThanDays) : "", a.permanent ? tr(", permanently") : tr(" to the Recycle Bin"));
     case "notify":
-      return `Notify “${a.title || "…"}”`;
+      return tr("Notify “{0}”", a.title || "…");
     case "playSound":
-      return a.path ? `Play ${a.path}` : "Play the chime";
+      return a.path ? tr("Play {0}", a.path) : tr("Play the chime");
     case "runTask": {
       const t = tasks?.find((x) => x.id === a.taskId);
-      return `Run workflow ${t ? `“${t.name}”` : a.taskId ? "(missing task)" : "…"}`;
+      return tr("Run workflow {0}", t ? `“${t.name}”` : a.taskId ? tr("(missing task)") : "…");
     }
     case "service":
-      return `${a.operation[0].toUpperCase()}${a.operation.slice(1)} service ${a.name || "…"}`;
+      return { start: tr("Start service {0}", a.name || "…"), stop: tr("Stop service {0}", a.name || "…"), restart: tr("Restart service {0}", a.name || "…") }[a.operation];
     case "wait":
-      return `Wait ${humanSeconds(a.seconds)}`;
+      return tr("Wait {0}", humanSeconds(a.seconds));
     case "system":
       return describeSystemOp(a.op);
     case "httpRequest":
       return `${a.method} ${a.url || "…"}`;
     case "ask":
-      return a.input ? `Ask “${a.title || "…"}” (typed answer)` : `Ask “${a.title || "…"}”: ${a.choices.join(" / ") || "…"}`;
+      return a.input ? tr("Ask “{0}” (typed answer)", a.title || "…") : tr("Ask “{0}”: {1}", a.title || "…", a.choices.join(" / ") || "…");
     case "if": {
-      const cond = describeCheck(a.when).replace(/^only if (not: )?/, (_m, not) => (not ? "not: " : ""));
-      return `If ${cond}`;
+      const cond = (a.when.negate ? tr("not: ") : "") + checkText(a.when);
+      return tr("If {0}", cond);
     }
     case "forEach":
       return a.source.kind === "files"
-        ? `For each ${a.source.pattern || "file"} in ${a.source.folder || "…"}${a.source.recursive ? " and subfolders" : ""}`
-        : `For each line of ${a.source.text.length > 40 ? `${a.source.text.slice(0, 40)}…` : a.source.text || "…"}`;
+        ? tr("For each {0} in {1}{2}", a.source.pattern || tr("file"), a.source.folder || "…", a.source.recursive ? tr(" and subfolders") : "")
+        : tr("For each line of {0}", a.source.text.length > 40 ? `${a.source.text.slice(0, 40)}…` : a.source.text || "…");
     case "zip":
-      return `Zip ${a.source || "…"} into ${a.destination || "…"}`;
+      return tr("Zip {0} into {1}", a.source || "…", a.destination || "…");
     case "unzip":
-      return `Unzip ${a.archive || "…"} into ${a.destination || "…"}`;
+      return tr("Unzip {0} into {1}", a.archive || "…", a.destination || "…");
     case "showApp":
-      return `Show ${windowText(a.window)}${a.launch ? `, or start ${a.launch}` : ""}`;
+      return tr("Show {0}{1}", windowText(a.window), a.launch ? tr(", or start {0}", a.launch) : "");
     case "useControl": {
-      const where = `${controlText(a.control)} in ${windowText(a.window)}${a.launch ? ` (or start ${a.launch})` : ""}`;
-      return { click: `Press ${where}`, read: `Read ${where}`, setText: `Enter “${a.text}” into ${where}` }[a.op];
+      const where = tr("{0} in {1}{2}", controlText(a.control), windowText(a.window), a.launch ? tr(" (or start {0})", a.launch) : "");
+      return { click: tr("Press {0}", where), read: tr("Read {0}", where), setText: tr("Enter “{0}” into {1}", a.text, where) }[a.op];
     }
     case "mouse": {
-      const verb = { move: "Move the mouse to", click: "Click at", doubleClick: "Double-click at", rightClick: "Right-click at" }[a.op];
-      return `${verb} ${a.x}, ${a.y} ${a.window.process ? `in ${windowText(a.window)}` : "on the screen"}`;
+      const verb = { move: tr("Move the mouse to"), click: tr("Click at"), doubleClick: tr("Double-click at"), rightClick: tr("Right-click at") }[a.op];
+      return `${verb} ${a.x}, ${a.y} ${a.window.process ? `in ${windowText(a.window)}` : tr("on the screen")}`;
     }
     case "keyboard":
-      return `${a.op === "type" ? `Type “${a.value || "…"}”` : `Press ${a.value || "…"}`} in ${a.window.process ? windowText(a.window) : "the window in front"}`;
+      return tr("{0} in {1}", a.op === "type" ? tr("Type “{0}”", a.value || "…") : tr("Press {0}", a.value || "…"), a.window.process ? windowText(a.window) : tr("the window in front"));
   }
 }
 
 export function humanSeconds(s: number): string {
-  if (s < 60) return `${s} s`;
-  if (s < 3600) return `${Math.round((s / 60) * 10) / 10} min`;
-  return `${Math.round((s / 3600) * 10) / 10} h`;
+  if (s < 60) return tr("{0} s", s);
+  if (s < 3600) return tr("{0} min", Math.round((s / 60) * 10) / 10);
+  return tr("{0} h", Math.round((s / 3600) * 10) / 10);
 }
 
 // ---------------------------------------------------------------- triggers
@@ -430,36 +431,36 @@ const nowPlusMinutes = (m: number) => {
 };
 
 export const TRIGGERS: Record<TriggerType, TriggerMeta> = {
-  once: { label: "Once", icon: CalendarClock, kind: "time", make: () => ({ type: "once", at: nowPlusMinutes(60) }) },
+  once: { label: tr("Once"), icon: CalendarClock, kind: "time", make: () => ({ type: "once", at: nowPlusMinutes(60) }) },
   interval: {
-    label: "Every N minutes / hours",
+    label: tr("Every N minutes / hours"),
     icon: Repeat,
     kind: "time",
     make: () => ({ type: "interval", every: 30, unit: "minutes", startAt: nowPlusMinutes(1) }),
   },
-  daily: { label: "Daily", icon: Clock, kind: "time", make: () => ({ type: "daily", time: "09:00:00" }) },
-  weekly: { label: "On days of the week", icon: CalendarDays, kind: "time", make: () => ({ type: "weekly", days: [1, 2, 3, 4, 5], time: "09:00:00" }) },
-  monthly: { label: "Monthly", icon: CalendarRange, kind: "time", make: () => ({ type: "monthly", day: 1, time: "09:00:00" }) },
-  monthlyWeekday: { label: "Monthly, on a weekday", icon: CalendarRange, kind: "time", make: () => ({ type: "monthlyWeekday", week: 1, weekday: 1, time: "09:00:00" }) },
-  yearly: { label: "Yearly", icon: CalendarRange, kind: "time", make: () => ({ type: "yearly", month: 1, day: 1, time: "09:00:00" }) },
-  cron: { label: "Custom (cron)", icon: Timer, kind: "time", make: () => ({ type: "cron", expression: "0 9 * * 1-5" }) },
-  startup: { label: "At system startup", icon: Power, kind: "event", make: () => ({ type: "startup", delaySecs: 0 }) },
-  logon: { label: "When I sign in", icon: LogIn, kind: "event", make: () => ({ type: "logon", delaySecs: 30 }) },
-  processStarted: { label: "When an app starts", icon: Play, kind: "event", make: () => ({ type: "processStarted", process: "" }) },
-  processStopped: { label: "When an app closes", icon: CircleStop, kind: "event", make: () => ({ type: "processStopped", process: "" }) },
+  daily: { label: tr("Daily"), icon: Clock, kind: "time", make: () => ({ type: "daily", time: "09:00:00" }) },
+  weekly: { label: tr("On days of the week"), icon: CalendarDays, kind: "time", make: () => ({ type: "weekly", days: [1, 2, 3, 4, 5], time: "09:00:00" }) },
+  monthly: { label: tr("Monthly"), icon: CalendarRange, kind: "time", make: () => ({ type: "monthly", day: 1, time: "09:00:00" }) },
+  monthlyWeekday: { label: tr("Monthly, on a weekday"), icon: CalendarRange, kind: "time", make: () => ({ type: "monthlyWeekday", week: 1, weekday: 1, time: "09:00:00" }) },
+  yearly: { label: tr("Yearly"), icon: CalendarRange, kind: "time", make: () => ({ type: "yearly", month: 1, day: 1, time: "09:00:00" }) },
+  cron: { label: tr("Custom (cron)"), icon: Timer, kind: "time", make: () => ({ type: "cron", expression: "0 9 * * 1-5" }) },
+  startup: { label: tr("At system startup"), icon: Power, kind: "event", make: () => ({ type: "startup", delaySecs: 0 }) },
+  logon: { label: tr("When I sign in"), icon: LogIn, kind: "event", make: () => ({ type: "logon", delaySecs: 30 }) },
+  processStarted: { label: tr("When an app starts"), icon: Play, kind: "event", make: () => ({ type: "processStarted", process: "" }) },
+  processStopped: { label: tr("When an app closes"), icon: CircleStop, kind: "event", make: () => ({ type: "processStopped", process: "" }) },
   fileChanged: {
-    label: "When files change in a folder",
+    label: tr("When files change in a folder"),
     icon: FileScan,
     kind: "event",
     make: () => ({ type: "fileChanged", path: "", recursive: false, pattern: "", event: "created" }),
   },
-  hotkey: { label: "When I press a shortcut", icon: Keyboard, kind: "event", make: () => ({ type: "hotkey", accelerator: "" }) },
-  network: { label: "When the network changes", icon: Wifi, kind: "event", make: () => ({ type: "network", event: "wifiConnected", ssid: "" }) },
-  power: { label: "When the power source changes", icon: BatteryCharging, kind: "event", make: () => ({ type: "power", event: "unplugged", threshold: 20 }) },
-  drive: { label: "When a USB drive is connected", icon: Usb, kind: "event", make: () => ({ type: "drive", event: "connected", label: "" }) },
-  session: { label: "When I lock or wake the PC", icon: LockKeyhole, kind: "event", make: () => ({ type: "session", event: "lock" }) },
+  hotkey: { label: tr("When I press a shortcut"), icon: Keyboard, kind: "event", make: () => ({ type: "hotkey", accelerator: "" }) },
+  network: { label: tr("When the network changes"), icon: Wifi, kind: "event", make: () => ({ type: "network", event: "wifiConnected", ssid: "" }) },
+  power: { label: tr("When the power source changes"), icon: BatteryCharging, kind: "event", make: () => ({ type: "power", event: "unplugged", threshold: 20 }) },
+  drive: { label: tr("When a USB drive is connected"), icon: Usb, kind: "event", make: () => ({ type: "drive", event: "connected", label: "" }) },
+  session: { label: tr("When I lock or wake the PC"), icon: LockKeyhole, kind: "event", make: () => ({ type: "session", event: "lock" }) },
   systemCondition: {
-    label: "When a system condition is met",
+    label: tr("When a system condition is met"),
     icon: Cpu,
     kind: "event",
     make: () => ({ type: "systemCondition", metric: "cpuPercent", comparison: "above", threshold: 90, sustainSecs: 60, cooldownSecs: 600, disk: "" }),
@@ -469,23 +470,23 @@ export const TRIGGERS: Record<TriggerType, TriggerMeta> = {
 export const TIME_TRIGGERS: TriggerType[] = ["once", "interval", "daily", "weekly", "monthly", "monthlyWeekday", "yearly", "cron"];
 export const EVENT_TRIGGERS: TriggerType[] = ["hotkey", "startup", "logon", "session", "drive", "network", "power", "processStarted", "processStopped", "fileChanged", "systemCondition"];
 
-export const DAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-export const DAY_LONG = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+export const DAY_SHORT = [tr("Sun"), tr("Mon"), tr("Tue"), tr("Wed"), tr("Thu"), tr("Fri"), tr("Sat")];
+export const DAY_LONG = [tr("Sunday"), tr("Monday"), tr("Tuesday"), tr("Wednesday"), tr("Thursday"), tr("Friday"), tr("Saturday")];
 export const WEEK_OF_MONTH: [number, string][] = [
-  [1, "First"],
-  [2, "Second"],
-  [3, "Third"],
-  [4, "Fourth"],
-  [-1, "Last"],
+  [1, tr("First")],
+  [2, tr("Second")],
+  [3, tr("Third")],
+  [4, tr("Fourth")],
+  [-1, tr("Last")],
 ];
-export const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+export const MONTHS = [tr("January"), tr("February"), tr("March"), tr("April"), tr("May"), tr("June"), tr("July"), tr("August"), tr("September"), tr("October"), tr("November"), tr("December")];
 
 function daysText(days: number[]): string {
   const s = [...days].sort();
-  if (s.length === 7) return "every day";
-  if (s.join() === "1,2,3,4,5") return "weekdays";
-  if (s.join() === "0,6") return "weekends";
-  return s.map((d) => DAY_SHORT[d]).join(", ");
+  if (s.length === 7) return tr("every day");
+  if (s.join() === "1,2,3,4,5") return tr("weekdays");
+  if (s.join() === "0,6") return tr("weekends");
+  return s.map((d) => DAY_SHORT[d]).join(tr(", "));
 }
 
 const ordinal = (n: number) => {
@@ -494,115 +495,121 @@ const ordinal = (n: number) => {
   return n + (s[(v - 20) % 10] || s[v] || s[0]);
 };
 
-const timesText = (t: { time: string; moreTimes?: string[] }) => [t.time, ...(t.moreTimes ?? [])].sort().map(formatTime).join(", ");
+const timesText = (t: { time: string; moreTimes?: string[] }) => [t.time, ...(t.moreTimes ?? [])].sort().map(formatTime).join(tr(", "));
 
 const metricText = {
-  cpuPercent: "CPU usage",
-  memoryPercent: "Memory usage",
-  diskFreePercent: "Free disk space",
-  idleSeconds: "Idle time",
+  cpuPercent: tr("CPU usage"),
+  memoryPercent: tr("Memory usage"),
+  diskFreePercent: tr("Free disk space"),
+  idleSeconds: tr("Idle time"),
 } as const;
 
 export function describeTrigger(t: Trigger): string {
   switch (t.type) {
     case "once":
-      return `Once on ${new Date(t.at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`;
+      return tr("Once on {0}", new Date(t.at).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" }));
     case "interval":
-      return `Every ${t.every} ${t.every === 1 ? t.unit.slice(0, -1) : t.unit}`;
+      {
+      const one = t.every === 1;
+      if (t.unit === "minutes") return one ? tr("Every minute") : tr("Every {0} minutes", t.every);
+      if (t.unit === "hours") return one ? tr("Every hour") : tr("Every {0} hours", t.every);
+      return one ? tr("Every day") : tr("Every {0} days", t.every);
+    }
     case "daily":
-      return `Every day at ${timesText(t)}`;
+      return tr("Every day at {0}", timesText(t));
     case "weekly": {
       const days = daysText(t.days);
-      const text = `${days.charAt(0).toUpperCase()}${days.slice(1)} at ${timesText(t)}`;
+      const text = tr("{0} at {1}", days.charAt(0).toUpperCase() + days.slice(1), timesText(t));
       const every = t.every ?? 1;
-      return every === 1 ? text : every === 2 ? `${text}, every second week` : `${text}, every ${every} weeks`;
+      return every === 1 ? text : every === 2 ? tr("{0}, every second week", text) : tr("{0}, every {1} weeks", text, every);
     }
     case "monthly":
-      return `Monthly on the ${t.day === -1 ? "last day" : ordinal(t.day)} at ${formatTime(t.time)}`;
+      return tr("Monthly on the {0} at {1}", t.day === -1 ? tr("last day") : ordinal(t.day), formatTime(t.time));
     case "monthlyWeekday":
-      return `${WEEK_OF_MONTH.find(([w]) => w === t.week)?.[1]} ${DAY_LONG[t.weekday]} of the month at ${formatTime(t.time)}`;
+      return tr("{0} {1} of the month at {2}", WEEK_OF_MONTH.find(([w]) => w === t.week)?.[1], DAY_LONG[t.weekday], formatTime(t.time));
     case "yearly":
-      return `Every ${MONTHS[t.month - 1]} ${t.day} at ${formatTime(t.time)}`;
+      return tr("Every {0} {1} at {2}", MONTHS[t.month - 1], t.day, formatTime(t.time));
     case "cron":
-      return `Cron ${t.expression}`;
+      return tr("Cron {0}", t.expression);
     case "startup":
-      return `At system startup${t.delaySecs ? `, after ${humanSeconds(t.delaySecs)}` : ""}`;
+      return tr("At system startup{0}", t.delaySecs ? tr(", after {0}", humanSeconds(t.delaySecs)) : "");
     case "logon":
-      return `When I sign in${t.delaySecs ? `, after ${humanSeconds(t.delaySecs)}` : ""}`;
+      return tr("When I sign in{0}", t.delaySecs ? tr(", after {0}", humanSeconds(t.delaySecs)) : "");
     case "processStarted":
-      return `When ${t.process || "an app"} starts`;
+      return tr("When {0} starts", t.process || tr("an app"));
     case "processStopped":
-      return `When ${t.process || "an app"} closes`;
+      return tr("When {0} closes", t.process || tr("an app"));
     case "fileChanged": {
-      const ev = { any: "changes", created: "appears", modified: "is modified", removed: "is deleted" }[t.event];
-      return `When ${t.pattern ? `a ${t.pattern} file` : "a file"} ${ev} in ${t.path || "…"}`;
+      const ev = { any: tr("changes in any way"), created: tr("appears"), modified: tr("is modified"), removed: tr("is deleted") }[t.event];
+      return tr("When {0} {1} in {2}", t.pattern ? tr("a {0} file", t.pattern) : tr("a file"), ev, t.path || "…");
     }
     case "hotkey":
-      return t.accelerator ? `When I press ${t.accelerator}` : "When I press a shortcut";
+      return t.accelerator ? tr("When I press {0}", t.accelerator) : tr("When I press a shortcut");
     case "network": {
-      const net = t.ssid ? `Wi-Fi “${t.ssid}”` : "any Wi-Fi network";
+      const net = t.ssid ? tr("Wi-Fi “{0}”", t.ssid) : tr("any Wi-Fi network");
       return {
-        wifiConnected: `When this PC joins ${net}`,
-        wifiDisconnected: `When this PC leaves ${net}`,
-        online: "When the internet connection comes back",
-        offline: "When the internet connection is lost",
+        wifiConnected: tr("When this PC joins {0}", net),
+        wifiDisconnected: tr("When this PC leaves {0}", net),
+        online: tr("When the internet connection comes back"),
+        offline: tr("When the internet connection is lost"),
       }[t.event];
     }
     case "power":
       return {
-        pluggedIn: "When the charger is plugged in",
-        unplugged: "When the charger is unplugged",
-        batteryBelow: `When the battery drops below ${t.threshold}%`,
+        pluggedIn: tr("When the charger is plugged in"),
+        unplugged: tr("When the charger is unplugged"),
+        batteryBelow: tr("When the battery drops below {0}%", t.threshold),
       }[t.event];
     case "drive": {
-      const what = t.label ? `the drive “${t.label}”` : "a USB drive or memory card";
-      return `When ${what} is ${t.event === "connected" ? "connected" : "removed"}`;
+      const what = t.label ? tr("the drive “{0}”", t.label) : tr("a USB drive or memory card");
+      return tr("When {0} is {1}", what, t.event === "connected" ? tr("connected") : tr("removed"));
     }
     case "session":
       return {
-        lock: "When the screen is locked",
-        unlock: "When the screen is unlocked",
-        sleep: "When the PC goes to sleep",
-        wake: "When the PC wakes from sleep",
+        lock: tr("When the screen is locked"),
+        unlock: tr("When the screen is unlocked"),
+        sleep: tr("When the PC goes to sleep"),
+        wake: tr("When the PC wakes from sleep"),
       }[t.event];
     case "systemCondition": {
       const unit = t.metric === "idleSeconds" ? " s" : "%";
-      return `When ${metricText[t.metric].toLowerCase()} is ${t.comparison} ${t.threshold}${unit}${t.sustainSecs ? ` for ${humanSeconds(t.sustainSecs)}` : ""}`;
+      return tr("When {0} is {1} {2}{3}{4}", metricText[t.metric].toLowerCase(), t.comparison === "above" ? tr("above") : tr("below"), t.threshold, unit, t.sustainSecs ? tr(" for {0}", humanSeconds(t.sustainSecs)) : "");
     }
   }
 }
 
 export const COMPARE_TEXT: Record<CompareOp, string> = {
-  equals: "equals",
-  notEquals: "does not equal",
-  contains: "contains",
-  notContains: "does not contain",
-  greaterThan: "is greater than",
-  lessThan: "is less than",
-  isEmpty: "is empty",
-  isNotEmpty: "is not empty",
+  equals: tr("equals"),
+  notEquals: tr("does not equal"),
+  contains: tr("contains"),
+  notContains: tr("does not contain"),
+  greaterThan: tr("is greater than"),
+  lessThan: tr("is less than"),
+  isEmpty: tr("is empty"),
+  isNotEmpty: tr("is not empty"),
 };
 
+function checkText(c: Check): string {
+  switch (c.type) {
+    case "processRunning":
+      return tr("{0} is running", c.process || "…");
+    case "pathExists":
+      return tr("{0} exists", c.path || "…");
+    case "timeBetween":
+      return tr("time is between {0} and {1}", formatTime(c.start), formatTime(c.end));
+    case "dayOfWeek":
+      return tr("today is {0}", daysText(c.days));
+    case "previousStepSucceeded":
+      return tr("the previous step succeeded");
+    case "compare":
+      return `${c.left || "…"} ${COMPARE_TEXT[c.op]}${c.op === "isEmpty" || c.op === "isNotEmpty" ? "" : ` ${c.right}`}`;
+    case "controlExists":
+      return tr("the {0} is on screen in {1}", controlText(c.control), windowText(c.window));
+  }
+}
+
 export function describeCheck(c: Check & { negate?: boolean }): string {
-  const base = (() => {
-    switch (c.type) {
-      case "processRunning":
-        return `${c.process || "…"} is running`;
-      case "pathExists":
-        return `${c.path || "…"} exists`;
-      case "timeBetween":
-        return `time is between ${formatTime(c.start)} and ${formatTime(c.end)}`;
-      case "dayOfWeek":
-        return `today is ${daysText(c.days)}`;
-      case "previousStepSucceeded":
-        return "the previous step succeeded";
-      case "compare":
-        return `${c.left || "…"} ${COMPARE_TEXT[c.op]}${c.op === "isEmpty" || c.op === "isNotEmpty" ? "" : ` ${c.right}`}`;
-      case "controlExists":
-        return `the ${controlText(c.control)} is on screen in ${windowText(c.window)}`;
-    }
-  })();
-  return c.negate ? `only if not: ${base}` : `only if ${base}`;
+  return c.negate ? tr("only if not: {0}", checkText(c)) : tr("only if {0}", checkText(c));
 }
 
 export const triggerIcon = (t: Trigger) => TRIGGERS[t.type].icon;

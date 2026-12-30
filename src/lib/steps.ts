@@ -1,6 +1,7 @@
 // Helpers for step lists that contain blocks (If / otherwise, For each) with
 // their own nested step lists.
 import type { Action, Step, Task } from "./types";
+import { tr } from "./i18n";
 
 export interface Lane {
   key: "thenSteps" | "elseSteps" | "steps";
@@ -11,11 +12,11 @@ export interface Lane {
 export function lanesOf(a: Action): Lane[] {
   if (a.type === "if") {
     return [
-      { key: "thenSteps", label: "Then" },
-      { key: "elseSteps", label: "Otherwise" },
+      { key: "thenSteps", label: tr("Then") },
+      { key: "elseSteps", label: tr("Otherwise") },
     ];
   }
-  if (a.type === "forEach") return [{ key: "steps", label: "For each item" }];
+  if (a.type === "forEach") return [{ key: "steps", label: tr("For each item") }];
   return [];
 }
 

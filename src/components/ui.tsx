@@ -12,6 +12,7 @@ import {
   useRef,
 } from "react";
 import type { RunStatus } from "../lib/types";
+import { tr } from "../lib/i18n";
 
 // ------------------------------------------------------------------ Button
 
@@ -108,7 +109,7 @@ export function TextArea({ className, mono, ...rest }: TextareaHTMLAttributes<HT
 
 export function Select({ className, children, ...rest }: SelectHTMLAttributes<HTMLSelectElement>) {
   return (
-    <select className={clsx("field-input appearance-auto pr-8", className)} {...rest}>
+    <select className={clsx("field-input appearance-auto pe-8", className)} {...rest}>
       {children}
     </select>
   );
@@ -133,7 +134,7 @@ export function NumberInput({
     <div className={clsx("relative", className)}>
       <input
         type="number"
-        className={clsx("field-input num", suffix && "pr-12")}
+        className={clsx("field-input num", suffix && "pe-12")}
         value={Number.isFinite(value) ? value : ""}
         min={min}
         max={max}
@@ -143,7 +144,7 @@ export function NumberInput({
         }}
         {...rest}
       />
-      {suffix && <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-[12px] text-ink-3">{suffix}</span>}
+      {suffix && <span className="pointer-events-none absolute top-1/2 end-3 -translate-y-1/2 text-[12px] text-ink-3">{suffix}</span>}
     </div>
   );
 }
@@ -183,7 +184,7 @@ export function Switch({
         className={clsx(
           "inline-block rounded-full bg-white shadow transition-transform",
           size === "md" ? "size-4.5" : "size-3.5",
-          checked ? (size === "md" ? "translate-x-[18px]" : "translate-x-[15px]") : "translate-x-[2px]",
+          checked ? (size === "md" ? "translate-x-[18px] rtl:-translate-x-[18px]" : "translate-x-[15px] rtl:-translate-x-[15px]") : "translate-x-[2px] rtl:-translate-x-[2px]",
         )}
       />
     </button>
@@ -268,12 +269,12 @@ export function PanelHeader({ title, action, sub }: { title: ReactNode; action?:
 }
 
 const STATUS: Record<RunStatus, { label: string; cls: string; dot: string }> = {
-  running: { label: "Running", cls: "bg-run-soft text-run", dot: "bg-run" },
-  success: { label: "Succeeded", cls: "bg-ok-soft text-ok", dot: "bg-ok" },
-  partial: { label: "Partly failed", cls: "bg-signal-soft text-signal-text", dot: "bg-signal" },
-  failed: { label: "Failed", cls: "bg-bad-soft text-bad", dot: "bg-bad" },
-  cancelled: { label: "Cancelled", cls: "bg-sunken text-ink-2", dot: "bg-ink-3" },
-  interrupted: { label: "Interrupted", cls: "bg-bad-soft text-bad", dot: "bg-bad" },
+  running: { label: tr("Running"), cls: "bg-run-soft text-run", dot: "bg-run" },
+  success: { label: tr("Succeeded"), cls: "bg-ok-soft text-ok", dot: "bg-ok" },
+  partial: { label: tr("Partly failed"), cls: "bg-signal-soft text-signal-text", dot: "bg-signal" },
+  failed: { label: tr("Failed"), cls: "bg-bad-soft text-bad", dot: "bg-bad" },
+  cancelled: { label: tr("Cancelled"), cls: "bg-sunken text-ink-2", dot: "bg-ink-3" },
+  interrupted: { label: tr("Interrupted"), cls: "bg-bad-soft text-bad", dot: "bg-bad" },
 };
 
 export const statusDot = (s: RunStatus) => STATUS[s].dot;
@@ -360,7 +361,7 @@ export function Modal({
         <div className="flex max-h-[85vh] flex-col">
           <header className="flex items-center justify-between gap-4 px-6 pt-5 pb-3">
             <h2 className="text-[17px]">{title}</h2>
-            <IconButton label="Close" onClick={onClose}>
+            <IconButton label={tr("Close")} onClick={onClose}>
               <X className="size-4" />
             </IconButton>
           </header>
@@ -377,7 +378,7 @@ export function ConfirmDialog({
   title,
   children,
   confirmLabel,
-  cancelLabel = "Cancel",
+  cancelLabel = tr("Cancel"),
   tone = "danger",
   onConfirm,
   onClose,

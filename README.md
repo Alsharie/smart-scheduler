@@ -15,7 +15,8 @@ run is recorded in detail, and safety rails stop anything from running before yo
 Built with **Tauri 2 + React + TypeScript** on a **Rust** engine with **SQLite** storage.
 Windows today; macOS and Linux are planned ([what's left](#porting-to-macos-and-linux)).
 
-- **Schedules and events.** Once, every N minutes, daily, weekly, monthly, cron, at sign-in.
+- **Schedules and events.** Once, every N minutes, several times a day, every second week, the
+  first Monday of the month, cron, at sign-in, with your days off skipped.
   Or react to hotkeys, Wi-Fi changes, the charger, USB drives, lock/sleep/wake, apps
   starting, folder changes and CPU/memory/disk/idle conditions.
 - **Visual workflows.** Chain steps with conditions, retries, *If / otherwise*, *For each*,
@@ -23,18 +24,20 @@ Windows today; macOS and Linux are planned ([what's left](#porting-to-macos-and-
 - **27 ready-made actions.** Lock, sleep, shut down with a countdown, set the volume, dark mode,
   empty the Recycle Bin, connect to Wi-Fi, take a screenshot. No scripting needed.
 - **Controls other apps.** Bring an app back from the taskbar or tray, press its buttons, read
-  its text, move the mouse, type. Point at the target on screen to choose it.
+  its text, move the mouse, type. Point at the target on screen to choose it, or do the task
+  once and let it be recorded as steps.
 - **Safe by default.** A task runs only once you've approved its exact steps. Every kind
   of action has its own permission. System folders are protected. One Emergency stop
   halts everything.
 - **Runs in the background.** It lives in the tray, starts with Windows, catches up on
   missed schedules, and keeps a full history of every run.
+- **English and Arabic**, with a right-to-left layout (Settings → General → Language).
 
 ## Contents
 
 - [A tour](#a-tour)
 - [Install](#install) · [Getting started](#getting-started)
-- [Triggers](#triggers)
+- [Triggers](#triggers) · [If a task fails](#if-a-task-fails)
 - [Steps, web requests and variables](#steps-web-requests-and-variables)
 - [Questions, branches and loops](#questions-branches-and-loops)
 - [Controlling other apps](#controlling-other-apps)
@@ -54,8 +57,9 @@ Windows today; macOS and Linux are planned ([what's left](#porting-to-macos-and-
 ### Scheduled tasks
 
 Everything the PC does on its own, with each task's trigger, last result and next run.
-You can filter by on/off, *Needs approval* and *Failing*. Tasks can be run, edited,
-duplicated or exported from here.
+You can filter by on/off, *Needs approval*, *Failing* and your own tags, and sort the list.
+Tasks can be run, edited, duplicated or exported from here, several at once if you select
+them. A deleted task can be brought back for 30 days.
 
 ![Scheduled tasks list with filters, run status and next run times](docs/screenshots/tasks.png)
 
@@ -92,7 +96,7 @@ click, or add it as a step in a workflow.
 ### Execution history
 
 Every run with each step's result, output, retries and timing. Search also looks inside
-step messages and command output.
+step messages and command output. **Export** saves the runs shown as a CSV table.
 
 ![Run details for a failed backup: error, retry attempt, and the step's output](docs/screenshots/history.png)
 
@@ -142,8 +146,13 @@ stay in `%APPDATA%\com.smartlife.scheduler` unless you delete that folder.
 
 ## Triggers
 
-Time-based triggers: once, every N minutes/hours/days, daily, chosen weekdays,
-monthly, yearly, cron, at system startup, and at sign-in.
+Time-based triggers: once, every N minutes/hours/days, daily, chosen weekdays (every week or
+every N weeks), monthly on a date or on a weekday such as the first Monday, yearly, cron, at
+system startup, and at sign-in. Daily and weekday triggers can have several times.
+
+**Days it doesn't run.** A task can skip your days off (a list of holidays and vacations in
+Settings), skip other days of its own, and stop after a last day. This applies to everything
+that starts the task by itself; you can still run it by hand.
 
 Event triggers:
 - **Keyboard shortcut.** A global hotkey (e.g. `Ctrl+Alt+Q`) runs the task from
@@ -163,6 +172,12 @@ Event triggers:
 - **Programs.** An app starts or exits.
 - **Folders.** A file appears, changes or is deleted. Steps get `{{file}}`.
 - **System conditions.** CPU, memory, free disk space or idle time.
+
+## If a task fails
+
+A task can have steps for when it fails, for example to send you a message. They run after a
+failed run, with the reason in `{{error}}`, and are part of what you approve. They don't run
+when you stop the task yourself.
 
 ## Steps, web requests and variables
 
@@ -186,6 +201,7 @@ Every step's result is available to the steps after it:
 | `{{step1.json.data.items.0.name}}` | a field from a JSON output |
 | `{{prev.…}}` | the same, for the step right before |
 | `{{secret:NAME}}` | a saved secret (web requests only; redacted in logs) |
+| `{{error}}` | why the task failed, in the steps under *If it fails* |
 | `{{date}}`, `{{time}}`, `{{task}}`, `%ENV%` | the current date and time, the task's name, environment variables |
 
 The **"A value matches…"** condition compares values (equals, contains, greater than,
@@ -241,6 +257,10 @@ similar environment variables.
   to the front first). It won't click if another app is covering the spot in that window.
 - **Type or press keys** sends text or shortcuts such as `Ctrl+A, Delete`. With an app chosen, it
   stops if another window takes over.
+
+**Record my clicks** turns what you do into these steps: press *Start recording*, do the task once
+as usual, then press *Done*. Each button is remembered by what it is, not by its place on the
+screen. Typing in password fields and dragging aren't recorded. Check the steps before saving.
 
 **Pick on screen** fills these in: point at something and press **Ctrl** (nothing is clicked).
 **Try it now** runs just that step. The condition *A button or text is on screen* checks a
@@ -356,8 +376,10 @@ as a new one.
 - Closing an app gracefully (`taskkill` without `/F`) only works for programs with windows;
   console programs need **Force close**.
 - Controlling other apps needs the PC to be unlocked, and doesn't work on apps running as
-  administrator. Some apps (games, some remote desktops) don't expose their buttons; use the mouse and
-  keyboard steps for those. Opening an app by its tray icon needs Windows 11.
+  administrator. In apps that don't describe their buttons to Windows, a button is found by its
+  picture, so it has to look the way it did when you picked it. Opening an app by its tray icon needs Windows 11.
+- In Arabic, messages written by the engine (run logs, errors, the activity feed) are still in
+  English.
 - Typed text is saved in the task as plain text, so don't use it for passwords.
 - The installers aren't code-signed yet, so Windows SmartScreen warns on first install.
 
@@ -369,14 +391,19 @@ Requirements: Node.js 20.19 or newer, Rust (stable, MSVC toolchain) and the
 ```sh
 npm install
 npm run tauri dev              # the app with hot reload
+npm test                       # UI tests (the real pages on sample data)
 cargo test -p scheduler-core   # engine tests (real commands, files, schedules, triggers)
-cargo test -p scheduler-core --test desktop -- --ignored   # controls a real window; hands off the mouse for 10 s
+cargo test -p scheduler-core --test desktop -- --ignored   # controls a real window; hands off the mouse for a minute
 npm run release                # signed installers + update feed → release/v<version>/
 ```
 
 **UI preview in a browser.** While `npm run dev` runs, `http://localhost:1420` shows the
 UI with sample data (Tauri's IPC mock, `src/dev/mockBackend.ts`; never loaded in the app).
-Add `?window=launcher`, `?window=prompt-demo` or `?window=picker` to see the popup windows.
+Add `?window=launcher`, `?window=prompt-demo`, `?window=picker` or `?window=recorder` to see the
+popup windows, and `?lang=ar` for Arabic.
+
+**Texts** are written in English inside `tr("…")`; the Arabic for each is in `src/lib/ar.ts`. `npm test`
+fails if one is missing.
 
 **Screenshots** in `docs/screenshots/` come from that preview:
 
@@ -391,7 +418,7 @@ GitHub Actions (`.github/workflows/`):
 
 | Workflow | When | What |
 |---|---|---|
-| **CI** (`ci.yml`) | every push to `main` and every pull request | builds and type-checks the UI, `cargo fmt --check`, Clippy with warnings as errors, all tests, on Windows |
+| **CI** (`ci.yml`) | every push to `main` and every pull request | builds, type-checks and tests the UI, `cargo fmt --check`, Clippy with warnings as errors, all tests, on Windows |
 | **Release** (`release.yml`) | pushing a tag `v1.2.3` | runs the engine tests, builds and signs both installers, writes `latest.json`, and creates a **draft** GitHub release |
 
 Dependabot opens grouped dependency update PRs (weekly for npm and Cargo, monthly for Actions).

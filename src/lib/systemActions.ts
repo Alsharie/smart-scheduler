@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import type { Risk } from "./catalog";
 import type { SystemOp, SystemOpKind } from "./types";
+import { tr } from "./i18n";
 
 export const SYSTEM_GROUPS = ["Power & session", "Sound & media", "Display", "Maintenance", "Network", "Productivity"] as const;
 export type SystemGroup = (typeof SYSTEM_GROUPS)[number];
@@ -48,13 +49,13 @@ export interface SystemOpMeta {
 const pictures = "%USERPROFILE%\\Pictures\\Screenshots";
 
 export const SYSTEM_OPS: Record<SystemOpKind, SystemOpMeta> = {
-  lockScreen: { label: "Lock the screen", hint: "Same as pressing Win+L", icon: Lock, group: "Power & session", risk: "disruptive", make: () => ({ kind: "lockScreen" }) },
-  sleep: { label: "Sleep", hint: "Put the PC to sleep", icon: Moon, group: "Power & session", risk: "disruptive", make: () => ({ kind: "sleep" }) },
-  hibernate: { label: "Hibernate", hint: "Save everything and power off", icon: Snowflake, group: "Power & session", risk: "disruptive", make: () => ({ kind: "hibernate" }) },
-  signOut: { label: "Sign out", hint: "Close all apps and sign out", icon: LogOut, group: "Power & session", risk: "disruptive", make: () => ({ kind: "signOut" }) },
+  lockScreen: { label: tr("Lock the screen"), hint: tr("Same as pressing Win+L"), icon: Lock, group: "Power & session", risk: "disruptive", make: () => ({ kind: "lockScreen" }) },
+  sleep: { label: tr("Sleep"), hint: tr("Put the PC to sleep"), icon: Moon, group: "Power & session", risk: "disruptive", make: () => ({ kind: "sleep" }) },
+  hibernate: { label: tr("Hibernate"), hint: tr("Save everything and power off"), icon: Snowflake, group: "Power & session", risk: "disruptive", make: () => ({ kind: "hibernate" }) },
+  signOut: { label: tr("Sign out"), hint: tr("Close all apps and sign out"), icon: LogOut, group: "Power & session", risk: "disruptive", make: () => ({ kind: "signOut" }) },
   shutdown: {
-    label: "Shut down",
-    hint: "With a countdown you can cancel",
+    label: tr("Shut down"),
+    hint: tr("With a countdown you can cancel"),
     icon: PowerOff,
     group: "Power & session",
     risk: "disruptive",
@@ -62,51 +63,51 @@ export const SYSTEM_OPS: Record<SystemOpKind, SystemOpMeta> = {
     make: () => ({ kind: "shutdown", delaySecs: 60, force: false }),
   },
   restart: {
-    label: "Restart",
-    hint: "With a countdown you can cancel",
+    label: tr("Restart"),
+    hint: tr("With a countdown you can cancel"),
     icon: RotateCcw,
     group: "Power & session",
     risk: "disruptive",
     configurable: true,
     make: () => ({ kind: "restart", delaySecs: 60, force: false }),
   },
-  cancelShutdown: { label: "Cancel shutdown", hint: "Stop a pending shutdown or restart", icon: Undo2, group: "Power & session", risk: "safe", make: () => ({ kind: "cancelShutdown" }) },
-  turnOffDisplay: { label: "Turn off the display", hint: "Screen off; any input wakes it", icon: MonitorOff, group: "Power & session", risk: "disruptive", make: () => ({ kind: "turnOffDisplay" }) },
+  cancelShutdown: { label: tr("Cancel shutdown"), hint: tr("Stop a pending shutdown or restart"), icon: Undo2, group: "Power & session", risk: "safe", make: () => ({ kind: "cancelShutdown" }) },
+  turnOffDisplay: { label: tr("Turn off the display"), hint: tr("Screen off; any input wakes it"), icon: MonitorOff, group: "Power & session", risk: "disruptive", make: () => ({ kind: "turnOffDisplay" }) },
   keepAwake: {
-    label: "Keep the PC awake",
-    hint: "No sleep or screen-off for a while",
+    label: tr("Keep the PC awake"),
+    hint: tr("No sleep or screen-off for a while"),
     icon: Coffee,
     group: "Power & session",
     risk: "safe",
     configurable: true,
     make: () => ({ kind: "keepAwake", minutes: 60 }),
   },
-  setVolume: { label: "Set volume", hint: "Set an exact level and unmute", icon: Volume1, group: "Sound & media", risk: "changes", configurable: true, make: () => ({ kind: "setVolume", percent: 30 }) },
-  mute: { label: "Mute", hint: "Silence all sound", icon: VolumeX, group: "Sound & media", risk: "changes", make: () => ({ kind: "mute" }) },
-  unmute: { label: "Unmute", hint: "Turn sound back on", icon: Volume2, group: "Sound & media", risk: "changes", make: () => ({ kind: "unmute" }) },
-  mediaPlayPause: { label: "Play / pause", hint: "Like the media key", icon: Pause, group: "Sound & media", risk: "safe", make: () => ({ kind: "mediaPlayPause" }) },
-  mediaNext: { label: "Next track", hint: "Like the media key", icon: SkipForward, group: "Sound & media", risk: "safe", make: () => ({ kind: "mediaNext" }) },
-  mediaPrevious: { label: "Previous track", hint: "Like the media key", icon: SkipBack, group: "Sound & media", risk: "safe", make: () => ({ kind: "mediaPrevious" }) },
-  speak: { label: "Say something", hint: "Read text aloud", icon: AudioLines, group: "Sound & media", risk: "safe", configurable: true, make: () => ({ kind: "speak", text: "Time to take a break." }) },
-  setTheme: { label: "Switch light / dark mode", hint: "Windows and app theme", icon: SunMoon, group: "Display", risk: "changes", configurable: true, make: () => ({ kind: "setTheme", dark: true }) },
-  setWallpaper: { label: "Change wallpaper", hint: "Use an image as the desktop background", icon: Image, group: "Display", risk: "changes", configurable: true, make: () => ({ kind: "setWallpaper", path: "" }) },
-  showDesktop: { label: "Show the desktop", hint: "Minimize all windows", icon: Monitor, group: "Display", risk: "changes", make: () => ({ kind: "showDesktop" }) },
-  emptyRecycleBin: { label: "Empty the Recycle Bin", hint: "Permanently delete its contents", icon: Trash2, group: "Maintenance", risk: "destructive", make: () => ({ kind: "emptyRecycleBin" }) },
+  setVolume: { label: tr("Set volume"), hint: tr("Set an exact level and unmute"), icon: Volume1, group: "Sound & media", risk: "changes", configurable: true, make: () => ({ kind: "setVolume", percent: 30 }) },
+  mute: { label: tr("Mute"), hint: tr("Silence all sound"), icon: VolumeX, group: "Sound & media", risk: "changes", make: () => ({ kind: "mute" }) },
+  unmute: { label: tr("Unmute"), hint: tr("Turn sound back on"), icon: Volume2, group: "Sound & media", risk: "changes", make: () => ({ kind: "unmute" }) },
+  mediaPlayPause: { label: tr("Play / pause"), hint: tr("Like the media key"), icon: Pause, group: "Sound & media", risk: "safe", make: () => ({ kind: "mediaPlayPause" }) },
+  mediaNext: { label: tr("Next track"), hint: tr("Like the media key"), icon: SkipForward, group: "Sound & media", risk: "safe", make: () => ({ kind: "mediaNext" }) },
+  mediaPrevious: { label: tr("Previous track"), hint: tr("Like the media key"), icon: SkipBack, group: "Sound & media", risk: "safe", make: () => ({ kind: "mediaPrevious" }) },
+  speak: { label: tr("Say something"), hint: tr("Read text aloud"), icon: AudioLines, group: "Sound & media", risk: "safe", configurable: true, make: () => ({ kind: "speak", text: tr("Time to take a break.") }) },
+  setTheme: { label: tr("Switch light / dark mode"), hint: tr("Windows and app theme"), icon: SunMoon, group: "Display", risk: "changes", configurable: true, make: () => ({ kind: "setTheme", dark: true }) },
+  setWallpaper: { label: tr("Change wallpaper"), hint: tr("Use an image as the desktop background"), icon: Image, group: "Display", risk: "changes", configurable: true, make: () => ({ kind: "setWallpaper", path: "" }) },
+  showDesktop: { label: tr("Show the desktop"), hint: tr("Minimize all windows"), icon: Monitor, group: "Display", risk: "changes", make: () => ({ kind: "showDesktop" }) },
+  emptyRecycleBin: { label: tr("Empty the Recycle Bin"), hint: tr("Permanently delete its contents"), icon: Trash2, group: "Maintenance", risk: "destructive", make: () => ({ kind: "emptyRecycleBin" }) },
   clearTempFiles: {
-    label: "Clear temporary files",
-    hint: "Delete old files from your Temp folder",
+    label: tr("Clear temporary files"),
+    hint: tr("Delete old files from your Temp folder"),
     icon: Eraser,
     group: "Maintenance",
     risk: "destructive",
     configurable: true,
     make: () => ({ kind: "clearTempFiles", olderThanDays: 7 }),
   },
-  flushDns: { label: "Flush DNS cache", hint: "Fixes some “site can't be reached” errors", icon: Network, group: "Maintenance", risk: "safe", make: () => ({ kind: "flushDns" }) },
-  wifiDisconnect: { label: "Disconnect Wi-Fi", hint: "Leave the current network", icon: WifiOff, group: "Network", risk: "disruptive", make: () => ({ kind: "wifiDisconnect" }) },
-  wifiConnect: { label: "Connect to Wi-Fi", hint: "A network you've joined before", icon: Wifi, group: "Network", risk: "changes", configurable: true, make: () => ({ kind: "wifiConnect", profile: "" }) },
-  screenshot: { label: "Take a screenshot", hint: "All screens, saved as PNG", icon: ScreenShare, group: "Productivity", risk: "changes", configurable: true, make: () => ({ kind: "screenshot", folder: pictures }) },
-  openFolder: { label: "Open a folder", hint: "In File Explorer", icon: FolderOpen, group: "Productivity", risk: "safe", configurable: true, make: () => ({ kind: "openFolder", path: "%USERPROFILE%\\Downloads" }) },
-  copyText: { label: "Copy text to clipboard", hint: "Ready to paste anywhere", icon: Copy, group: "Productivity", risk: "safe", configurable: true, make: () => ({ kind: "copyText", text: "" }) },
+  flushDns: { label: tr("Flush DNS cache"), hint: tr("Fixes some “site can't be reached” errors"), icon: Network, group: "Maintenance", risk: "safe", make: () => ({ kind: "flushDns" }) },
+  wifiDisconnect: { label: tr("Disconnect Wi-Fi"), hint: tr("Leave the current network"), icon: WifiOff, group: "Network", risk: "disruptive", make: () => ({ kind: "wifiDisconnect" }) },
+  wifiConnect: { label: tr("Connect to Wi-Fi"), hint: tr("A network you've joined before"), icon: Wifi, group: "Network", risk: "changes", configurable: true, make: () => ({ kind: "wifiConnect", profile: "" }) },
+  screenshot: { label: tr("Take a screenshot"), hint: tr("All screens, saved as PNG"), icon: ScreenShare, group: "Productivity", risk: "changes", configurable: true, make: () => ({ kind: "screenshot", folder: pictures }) },
+  openFolder: { label: tr("Open a folder"), hint: tr("In File Explorer"), icon: FolderOpen, group: "Productivity", risk: "safe", configurable: true, make: () => ({ kind: "openFolder", path: "%USERPROFILE%\\Downloads" }) },
+  copyText: { label: tr("Copy text to clipboard"), hint: tr("Ready to paste anywhere"), icon: Copy, group: "Productivity", risk: "safe", configurable: true, make: () => ({ kind: "copyText", text: "" }) },
 };
 
 /** Which permission a prebuilt action needs (mirrors SystemOp::permission in Rust). */
@@ -131,38 +132,38 @@ export function systemPermission(kind: SystemOpKind): "system" | "delete" | "fil
 }
 
 export const PERMISSION_LABEL = {
-  system: "Power, sound, display and network",
-  delete: "Delete files",
-  files: "Create, copy, move and rename files",
-  apps: "Open and close applications",
-  input: "Control the mouse, keyboard and other apps",
+  system: tr("Power, sound, display and network"),
+  delete: tr("Delete files"),
+  files: tr("Create, copy, move and rename files"),
+  apps: tr("Open and close applications"),
+  input: tr("Control the mouse, keyboard and other apps"),
 } as const;
 
 export function describeSystemOp(op: SystemOp): string {
   switch (op.kind) {
     case "shutdown":
     case "restart":
-      return `${op.kind === "shutdown" ? "Shut down" : "Restart"} after ${op.delaySecs} s${op.force ? ", force-closing apps" : ""}`;
+      return tr("{0} after {1} s{2}", op.kind === "shutdown" ? tr("Shut down") : tr("Restart"), op.delaySecs, op.force ? tr(", force-closing apps") : "");
     case "keepAwake":
-      return `Keep the PC awake for ${op.minutes} min`;
+      return tr("Keep the PC awake for {0} min", op.minutes);
     case "setVolume":
-      return `Set volume to ${op.percent}%`;
+      return tr("Set volume to {0}%", op.percent);
     case "speak":
-      return `Say “${op.text || "…"}”`;
+      return tr("Say “{0}”", op.text || "…");
     case "setTheme":
-      return `Switch Windows to ${op.dark ? "dark" : "light"} mode`;
+      return tr("Switch Windows to {0} mode", op.dark ? tr("dark") : tr("light"));
     case "setWallpaper":
-      return `Set wallpaper to ${op.path || "…"}`;
+      return tr("Set wallpaper to {0}", op.path || "…");
     case "clearTempFiles":
-      return `Delete temporary files older than ${op.olderThanDays} days`;
+      return tr("Delete temporary files older than {0} days", op.olderThanDays);
     case "wifiConnect":
-      return `Connect to Wi-Fi “${op.profile || "…"}”`;
+      return tr("Connect to Wi-Fi “{0}”", op.profile || "…");
     case "screenshot":
-      return `Save a screenshot to ${op.folder || "…"}`;
+      return tr("Save a screenshot to {0}", op.folder || "…");
     case "openFolder":
-      return `Open ${op.path || "…"}`;
+      return tr("Open {0}", op.path || "…");
     case "copyText":
-      return `Copy “${op.text || "…"}” to the clipboard`;
+      return tr("Copy “{0}” to the clipboard", op.text || "…");
     default:
       return SYSTEM_OPS[op.kind].label;
   }

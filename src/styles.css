@@ -126,6 +126,10 @@
     letter-spacing: -0.01em;
     font-weight: 600;
   }
+  /* Browsers center these unless told otherwise. */
+  th {
+    text-align: start;
+  }
   :focus-visible {
     outline: 2px solid var(--signal);
     outline-offset: 2px;
@@ -167,6 +171,17 @@
     font-family: var(--font-mono);
     font-size: 12.5px;
   }
+  /* Paths, commands and program names read left to right in every language. */
+  [dir="rtl"] .code {
+    direction: ltr;
+    unicode-bidi: isolate;
+    text-align: left;
+  }
+}
+
+/* Arabic letters are joined; spacing between them would break words apart. */
+[dir="rtl"] * {
+  letter-spacing: 0 !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -193,6 +208,15 @@
 @keyframes drawer-in {
   from {
     transform: translateX(24px);
+    opacity: 0;
+  }
+}
+[dir="rtl"] .drawer-in {
+  animation-name: drawer-in-rtl;
+}
+@keyframes drawer-in-rtl {
+  from {
+    transform: translateX(-24px);
     opacity: 0;
   }
 }

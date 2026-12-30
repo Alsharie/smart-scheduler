@@ -6,10 +6,11 @@ import { DaysOffEditor } from "../components/DaysOff";
 import { showSkipped } from "../components/ImportReport";
 import { Page, PageHeader } from "../components/PageHeader";
 import { UpdatesSection } from "../components/UpdatesSection";
-import { Button, ConfirmDialog, IconButton, Input, Modal, NumberInput, Panel, Segmented, SettingRow, Switch } from "../components/ui";
+import { Button, ConfirmDialog, IconButton, Input, Modal, NumberInput, Panel, Segmented, Select, SettingRow, Switch } from "../components/ui";
 import { api, errorText } from "../lib/api";
 import { keys, queryClient, useAppInfo, useSaveSettings, useSecrets, useSettings } from "../lib/queries";
-import type { Permissions, Settings } from "../lib/types";
+import type { Language, Permissions, Settings } from "../lib/types";
+import { LANGUAGES, tr } from "../lib/i18n";
 
 const FILE_FILTER = [{ name: "Smart Scheduler", extensions: ["json"] }];
 
@@ -20,9 +21,9 @@ export async function importTasksFlow() {
   try {
     const report = await api.importTasks(path);
     queryClient.invalidateQueries({ queryKey: keys.tasks });
-    if (report.count) toast.success(`Imported ${report.count} task(s). They're off until you review and approve them.`);
-    else if (!report.skipped.length) toast.info("This file has no tasks in it.");
-    showSkipped("Some tasks weren't imported", report);
+    if (report.count) toast.success(tr("Imported {0} task(s). They're off until you review and approve them.", report.count));
+    else if (!report.skipped.length) toast.info(tr("This file has no tasks in it."));
+    showSkipped(tr("Some tasks weren't imported"), report);
   } catch (e) {
     toast.error(errorText(e));
   }
@@ -41,15 +42,15 @@ function Section({ title, description, children }: { title: string; description?
 }
 
 const PERMISSIONS: { key: keyof Omit<Permissions, "approvedServices" | "powershellBypass">; title: string; description: string }[] = [
-  { key: "apps", title: "Open and close applications", description: "Launch programs, documents and shortcuts; close running programs." },
-  { key: "commands", title: "Run commands", description: "PowerShell and Command Prompt commands." },
-  { key: "scripts", title: "Run scripts", description: ".ps1, .bat, .py, .js and .sh files." },
-  { key: "files", title: "Create, copy, move and rename files", description: "File and folder changes outside protected system locations." },
-  { key: "delete", title: "Delete files", description: "Goes to the Recycle Bin unless a step says otherwise. System folders are always protected." },
-  { key: "system", title: "Power, sound, display and network", description: "Prebuilt actions such as shut down, lock, volume, theme, wallpaper and Wi-Fi." },
-  { key: "network", title: "Send web requests", description: "Call APIs and webhooks. Saved secrets can be used in headers with {{secret:NAME}}." },
-  { key: "input", title: "Control the mouse, keyboard and other apps", description: "Click, type, and press buttons in other programs, as you would yourself." },
-  { key: "services", title: "Control system services", description: "Start or stop services on the approved list below. Windows asks for administrator approval." },
+  { key: "apps", title: tr("Open and close applications"), description: tr("Launch programs, documents and shortcuts; close running programs.") },
+  { key: "commands", title: tr("Run commands"), description: tr("PowerShell and Command Prompt commands.") },
+  { key: "scripts", title: tr("Run scripts"), description: tr(".ps1, .bat, .py, .js and .sh files.") },
+  { key: "files", title: tr("Create, copy, move and rename files"), description: tr("File and folder changes outside protected system locations.") },
+  { key: "delete", title: tr("Delete files"), description: tr("Goes to the Recycle Bin unless a step says otherwise. System folders are always protected.") },
+  { key: "system", title: tr("Power, sound, display and network"), description: tr("Prebuilt actions such as shut down, lock, volume, theme, wallpaper and Wi-Fi.") },
+  { key: "network", title: tr("Send web requests"), description: tr("Call APIs and webhooks. Saved secrets can be used in headers with {{secret:NAME}}.") },
+  { key: "input", title: tr("Control the mouse, keyboard and other apps"), description: tr("Click, type, and press buttons in other programs, as you would yourself.") },
+  { key: "services", title: tr("Control system services"), description: tr("Start or stop services on the approved list below. Windows asks for administrator approval.") },
 ];
 
 export function SettingsPage() {
@@ -78,7 +79,7 @@ export function SettingsPage() {
     const path = await save({ defaultPath: "smart-scheduler-tasks.json", filters: FILE_FILTER });
     if (!path) return;
     try {
-      toast.success(`Exported ${await api.exportTasks(path)} task(s)`);
+      toast.success(tr("Exported {0} task(s)", await api.exportTasks(path)));
     } catch (e) {
       toast.error(errorText(e));
     }
@@ -88,7 +89,7 @@ export function SettingsPage() {
     const path = await save({ defaultPath: `smart-scheduler-backup-${stamp}.json`, filters: FILE_FILTER });
     if (!path) return;
     try {
-      toast.success(`Backed up ${await api.backup(path)} task(s) and your settings`);
+      toast.success(tr("Backed up {0} task(s) and your settings", await api.backup(path)));
     } catch (e) {
       toast.error(errorText(e));
     }
@@ -102,8 +103,8 @@ export function SettingsPage() {
     try {
       const report = await api.restore(confirmRestore);
       queryClient.invalidateQueries();
-      toast.success(`Restored ${report.count} task(s). Review and approve them to run.`);
-      showSkipped("Some tasks weren't restored", report);
+      toast.success(tr("Restored {0} task(s). Review and approve them to run.", report.count));
+      showSkipped(tr("Some tasks weren't restored"), report);
     } catch (e) {
       toast.error(errorText(e));
     } finally {
@@ -113,74 +114,88 @@ export function SettingsPage() {
 
   return (
     <Page>
-      <PageHeader title="Settings" description="Changes are saved as you make them." />
+      <PageHeader title={tr("Settings")} description={tr("Changes are saved as you make them.")} />
       <div className="divide-y divide-line px-8">
-        <Section title="General">
-          <SettingRow title="Appearance">
+        <Section title={tr("General")}>
+          <SettingRow title={tr("Appearance")}>
             <Segmented
-              label="Theme"
+              label={tr("Theme")}
               value={s.theme}
               onChange={(theme) => update({ theme })}
               options={[
-                { value: "system", label: "System" },
-                { value: "light", label: "Light" },
-                { value: "dark", label: "Dark" },
+                { value: "system", label: tr("System") },
+                { value: "light", label: tr("Light") },
+                { value: "dark", label: tr("Dark") },
               ]}
             />
           </SettingRow>
-          <SettingRow title="Start with Windows" description="Needed for schedules to keep working after a restart. Starts quietly in the tray.">
-            <Switch checked={s.launchAtLogin} label="Start with Windows" onChange={(launchAtLogin) => update({ launchAtLogin })} />
+          <SettingRow title={tr("Language")}>
+            <Select
+              className="w-36"
+              aria-label={tr("Language")}
+              value={s.language}
+              onChange={(e) => update({ language: e.target.value as Language })}
+            >
+              {LANGUAGES.map(([code, name]) => (
+                <option key={code} value={code}>
+                  {name}
+                </option>
+              ))}
+            </Select>
           </SettingRow>
-          <SettingRow title="Start in the tray" description="When starting with Windows, don't open this window.">
-            <Switch checked={s.startMinimized} label="Start in the tray" onChange={(startMinimized) => update({ startMinimized })} />
+          <SettingRow title={tr("Start with Windows")} description={tr("Needed for schedules to keep working after a restart. Starts quietly in the tray.")}>
+            <Switch checked={s.launchAtLogin} label={tr("Start with Windows")} onChange={(launchAtLogin) => update({ launchAtLogin })} />
           </SettingRow>
-          <SettingRow title="Keep running when the window is closed" description="Closing the window hides it; automations keep running. Quit from the tray icon.">
-            <Switch checked={s.closeToTray} label="Keep running when closed" onChange={(closeToTray) => update({ closeToTray })} />
+          <SettingRow title={tr("Start in the tray")} description={tr("When starting with Windows, don't open this window.")}>
+            <Switch checked={s.startMinimized} label={tr("Start in the tray")} onChange={(startMinimized) => update({ startMinimized })} />
+          </SettingRow>
+          <SettingRow title={tr("Keep running when the window is closed")} description={tr("Closing the window hides it; automations keep running. Quit from the tray icon.")}>
+            <Switch checked={s.closeToTray} label={tr("Keep running when closed")} onChange={(closeToTray) => update({ closeToTray })} />
           </SettingRow>
         </Section>
 
-        <Section title="Notifications">
-          <SettingRow title="When a run fails" description="Also when only some of its steps fail.">
-            <Switch checked={s.notifyOnFailure} label="Notify when a run fails" onChange={(notifyOnFailure) => update({ notifyOnFailure })} />
+        <Section title={tr("Notifications")}>
+          <SettingRow title={tr("When a run fails")} description={tr("Also when only some of its steps fail.")}>
+            <Switch checked={s.notifyOnFailure} label={tr("Notify when a run fails")} onChange={(notifyOnFailure) => update({ notifyOnFailure })} />
           </SettingRow>
-          <SettingRow title="When a run succeeds" description="Can get noisy for frequent tasks.">
-            <Switch checked={s.notifyOnSuccess} label="Notify when a run succeeds" onChange={(notifyOnSuccess) => update({ notifyOnSuccess })} />
+          <SettingRow title={tr("When a run succeeds")} description={tr("Can get noisy for frequent tasks.")}>
+            <Switch checked={s.notifyOnSuccess} label={tr("Notify when a run succeeds")} onChange={(notifyOnSuccess) => update({ notifyOnSuccess })} />
           </SettingRow>
         </Section>
 
-        <Section title="My days off" description="Holidays and vacations. Tasks set to “Skip my days off” don't run on them.">
+        <Section title={tr("My days off")} description={tr("Holidays and vacations. Tasks set to “Skip my days off” don't run on them.")}>
           <div className="py-3.5">
             <DaysOffEditor value={s.daysOff} onChange={(daysOff) => update({ daysOff })} />
           </div>
         </Section>
 
-        <Section title="Defaults for new tasks">
-          <SettingRow title="Retry a failing step">
+        <Section title={tr("Defaults for new tasks")}>
+          <SettingRow title={tr("Retry a failing step")}>
             <div className="flex items-center gap-2">
-              <NumberInput className="w-24" min={0} max={10} suffix="×" aria-label="How often to retry" value={s.defaultRetryCount} onChange={(defaultRetryCount) => update({ defaultRetryCount })} />
-              <span className="text-[13px] text-ink-2">every</span>
-              <NumberInput className="w-28" min={1} suffix="sec" aria-label="Seconds between retries" value={s.defaultRetryDelaySecs} onChange={(defaultRetryDelaySecs) => update({ defaultRetryDelaySecs })} />
+              <NumberInput className="w-24" min={0} max={10} suffix="×" aria-label={tr("How often to retry")} value={s.defaultRetryCount} onChange={(defaultRetryCount) => update({ defaultRetryCount })} />
+              <span className="text-[13px] text-ink-2">{tr("every")}</span>
+              <NumberInput className="w-28" min={1} suffix={tr("sec")} aria-label={tr("Seconds between retries")} value={s.defaultRetryDelaySecs} onChange={(defaultRetryDelaySecs) => update({ defaultRetryDelaySecs })} />
             </div>
           </SettingRow>
-          <SettingRow title="Run missed schedules" description="Catch up once after the computer was off or asleep.">
-            <Switch checked={s.defaultRunMissed} label="Run missed schedules" onChange={(defaultRunMissed) => update({ defaultRunMissed })} />
+          <SettingRow title={tr("Run missed schedules")} description={tr("Catch up once after the computer was off or asleep.")}>
+            <Switch checked={s.defaultRunMissed} label={tr("Run missed schedules")} onChange={(defaultRunMissed) => update({ defaultRunMissed })} />
           </SettingRow>
         </Section>
 
-        <Section title="Safety and permissions" description="What automations are allowed to do. A blocked step fails with a message pointing here.">
+        <Section title={tr("Safety and permissions")} description={tr("What automations are allowed to do. A blocked step fails with a message pointing here.")}>
           {PERMISSIONS.map((p) => (
             <SettingRow key={p.key} title={p.title} description={p.description}>
               <Switch checked={s.permissions[p.key]} label={p.title} onChange={(v) => setPerm({ [p.key]: v })} />
             </SettingRow>
           ))}
           <div className="py-3.5">
-            <div className="text-[13.5px] font-medium">Approved services</div>
-            <p className="mt-0.5 text-[12.5px] text-ink-2">Only these services can be started or stopped. Use the service name (e.g. Spooler), not its display name.</p>
+            <div className="text-[13.5px] font-medium">{tr("Approved services")}</div>
+            <p className="mt-0.5 text-[12.5px] text-ink-2">{tr("Only these services can be started or stopped. Use the service name (e.g. Spooler), not its display name.")}</p>
             <div className="mt-3 flex flex-wrap gap-2">
               {s.permissions.approvedServices.map((name) => (
-                <span key={name} className="inline-flex items-center gap-1 rounded-md bg-sunken py-1 pr-1 pl-2.5 font-mono text-[12px]">
+                <span key={name} className="inline-flex items-center gap-1 rounded-md bg-sunken py-1 pe-1 ps-2.5 font-mono text-[12px]">
                   {name}
-                  <IconButton label={`Remove ${name}`} className="size-6" onClick={() => setPerm({ approvedServices: s.permissions.approvedServices.filter((x) => x !== name) })}>
+                  <IconButton label={tr("Remove {0}", name)} className="size-6" onClick={() => setPerm({ approvedServices: s.permissions.approvedServices.filter((x) => x !== name) })}>
                     <X className="size-3.5" />
                   </IconButton>
                 </span>
@@ -195,26 +210,26 @@ export function SettingsPage() {
                   setNewService("");
                 }}
               >
-                <Input mono className="h-8 w-44 py-1" placeholder="Service name" aria-label="Service name" value={newService} onChange={(e) => setNewService(e.target.value)} />
+                <Input mono className="h-8 w-44 py-1" placeholder={tr("Service name")} aria-label={tr("Service name")} value={newService} onChange={(e) => setNewService(e.target.value)} />
                 <Button size="sm" type="submit" icon={<Plus className="size-3.5" />}>
-                  Add
+                  {tr("Add")}
                 </Button>
               </form>
             </div>
           </div>
-          <SettingRow title="Allow PowerShell scripts" description="Run .ps1 files even if this PC's execution policy blocks scripts. Applies only to scripts started by Smart Scheduler.">
-            <Switch checked={s.permissions.powershellBypass} label="Allow PowerShell scripts" onChange={(powershellBypass) => setPerm({ powershellBypass })} />
+          <SettingRow title={tr("Allow PowerShell scripts")} description={tr("Run .ps1 files even if this PC's execution policy blocks scripts. Applies only to scripts started by Smart Scheduler.")}>
+            <Switch checked={s.permissions.powershellBypass} label={tr("Allow PowerShell scripts")} onChange={(powershellBypass) => setPerm({ powershellBypass })} />
           </SettingRow>
           <HotkeyRow
-            title="Emergency stop shortcut"
-            description="Works system-wide: cancels every running automation and pauses all schedules. Leave empty to turn off."
+            title={tr("Emergency stop shortcut")}
+            description={tr("Works system-wide: cancels every running automation and pauses all schedules. Leave empty to turn off.")}
             placeholder="CommandOrControl+Alt+Shift+X"
             value={s.emergencyHotkey}
             onSave={(emergencyHotkey) => update({ emergencyHotkey })}
           />
           <HotkeyRow
-            title="Quick launcher shortcut"
-            description="Opens a search box from anywhere: type a task or action name and press Enter to run it. Leave empty to turn off."
+            title={tr("Quick launcher shortcut")}
+            description={tr("Opens a search box from anywhere: type a task or action name and press Enter to run it. Leave empty to turn off.")}
             placeholder="CommandOrControl+Alt+Space"
             value={s.launcherHotkey}
             onSave={(launcherHotkey) => update({ launcherHotkey })}
@@ -227,45 +242,45 @@ export function SettingsPage() {
           autoCheck={s.autoCheckUpdates}
           onAutoCheck={(autoCheckUpdates) => update({ autoCheckUpdates })}
           wrap={(children) => (
-            <Section title="Updates" description="New versions come from the official release page and are checked against Smart Scheduler's signing key before installing.">
+            <Section title={tr("Updates")} description={tr("New versions come from the official release page and are checked against Smart Scheduler's signing key before installing.")}>
               {children}
             </Section>
           )}
         />
 
-        <Section title="Data" description={info ? `Stored in ${info.dataDir}` : undefined}>
-          <SettingRow title="Keep history for" description="Older runs and logs are removed automatically. 0 keeps everything.">
-            <NumberInput className="w-32" suffix="days" aria-label="Days to keep history" value={s.logRetentionDays} onChange={(logRetentionDays) => update({ logRetentionDays })} />
+        <Section title={tr("Data")} description={info ? tr("Stored in {0}", info.dataDir) : undefined}>
+          <SettingRow title={tr("Keep history for")} description={tr("Older runs and logs are removed automatically. 0 keeps everything.")}>
+            <NumberInput className="w-32" suffix={tr("days")} aria-label={tr("Days to keep history")} value={s.logRetentionDays} onChange={(logRetentionDays) => update({ logRetentionDays })} />
           </SettingRow>
-          <SettingRow title="Export and import tasks" description="Move tasks to another PC. Imported tasks arrive turned off and need your approval.">
+          <SettingRow title={tr("Export and import tasks")} description={tr("Move tasks to another PC. Imported tasks arrive turned off and need your approval.")}>
             <div className="flex gap-2">
               <Button icon={<Download className="size-4" />} onClick={exportAll}>
-                Export all
+                {tr("Export all")}
               </Button>
               <Button icon={<Upload className="size-4" />} onClick={importTasksFlow}>
-                Import
+                {tr("Import")}
               </Button>
             </div>
           </SettingRow>
-          <SettingRow title="Backup and restore" description="A backup holds all tasks and settings. Restoring replaces your current tasks.">
+          <SettingRow title={tr("Backup and restore")} description={tr("A backup holds all tasks and settings. Restoring replaces your current tasks.")}>
             <div className="flex gap-2">
-              <Button onClick={backup}>Back up</Button>
-              <Button onClick={pickRestore}>Restore</Button>
+              <Button onClick={backup}>{tr("Back up")}</Button>
+              <Button onClick={pickRestore}>{tr("Restore")}</Button>
             </div>
           </SettingRow>
-          <SettingRow title="Clear execution history">
+          <SettingRow title={tr("Clear execution history")}>
             <Button variant="danger" icon={<Trash2 className="size-4" />} onClick={() => setConfirmClear(true)}>
-              Clear history
+              {tr("Clear history")}
             </Button>
           </SettingRow>
-          <SettingRow title="Data folder" description={info ? `Version ${info.version}` : undefined}>
+          <SettingRow title={tr("Data folder")} description={info ? tr("Version {0}", info.version) : undefined}>
             <Button icon={<FolderOpen className="size-4" />} onClick={() => api.openDataFolder().catch((e) => toast.error(errorText(e)))}>
-              Open folder
+              {tr("Open folder")}
             </Button>
           </SettingRow>
-          <SettingRow title="Log files" description="Include these when reporting a problem.">
+          <SettingRow title={tr("Log files")} description={tr("Include these when reporting a problem.")}>
             <Button icon={<FileText className="size-4" />} onClick={() => api.openLogFolder().catch((e) => toast.error(errorText(e)))}>
-              Open folder
+              {tr("Open folder")}
             </Button>
           </SettingRow>
         </Section>
@@ -273,27 +288,26 @@ export function SettingsPage() {
 
       <ConfirmDialog
         open={confirmClear}
-        title="Clear execution history?"
-        confirmLabel="Clear history"
+        title={tr("Clear execution history?")}
+        confirmLabel={tr("Clear history")}
         onClose={() => setConfirmClear(false)}
         onConfirm={async () => {
           await api.clearHistory().catch((e) => toast.error(errorText(e)));
           queryClient.invalidateQueries();
           setConfirmClear(false);
-          toast.success("History cleared");
+          toast.success(tr("History cleared"));
         }}
       >
-        All finished runs, their logs and the activity feed are deleted. Tasks are not affected.
+        {tr("All finished runs, their logs and the activity feed are deleted. Tasks are not affected.")}
       </ConfirmDialog>
       <ConfirmDialog
         open={!!confirmRestore}
-        title="Restore from backup?"
-        confirmLabel="Replace my tasks"
+        title={tr("Restore from backup?")}
+        confirmLabel={tr("Replace my tasks")}
         onClose={() => setConfirmRestore(null)}
         onConfirm={restore}
       >
-        Your current tasks are replaced by the ones in the backup, and your settings are restored. Restored tasks need your approval before they run. The
-        tasks you have now can still be brought back from “Recently deleted” for 30 days.
+        {tr("Your current tasks are replaced by the ones in the backup, and your settings are restored. Restored tasks need your approval before they run. The tasks you have now can still be brought back from “Recently deleted” for 30 days.")}
       </ConfirmDialog>
     </Page>
   );
@@ -325,7 +339,7 @@ function HotkeyRow({
       >
         <Input mono className="w-64" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={placeholder} aria-label={title} />
         <Button type="submit" disabled={draft === value}>
-          Save
+          {tr("Save")}
         </Button>
       </form>
     </SettingRow>
@@ -345,7 +359,7 @@ function Secrets() {
     try {
       await api.setSecret(name.trim().toUpperCase(), value);
       refresh();
-      toast.success(`Saved secret ${name.trim().toUpperCase()}`);
+      toast.success(tr("Saved secret {0}", name.trim().toUpperCase()));
       setAdding(false);
       setName("");
       setValue("");
@@ -357,19 +371,19 @@ function Secrets() {
   };
 
   return (
-    <Section title="Secrets" description="Passwords and API keys for your commands and scripts, kept in Windows Credential Manager, never in task files or logs.">
+    <Section title={tr("Secrets")} description={tr("Passwords and API keys for your commands and scripts, kept in Windows Credential Manager, never in task files or logs.")}>
       <div className="py-3.5">
         {names.length === 0 ? (
-          <p className="text-[13px] text-ink-2">No secrets saved.</p>
+          <p className="text-[13px] text-ink-2">{tr("No secrets saved.")}</p>
         ) : (
           <ul className="space-y-1.5">
             {names.map((n) => (
               <li key={n} className="flex items-center gap-3">
                 <KeyRound className="size-4 text-ink-3" />
                 <code className="code flex-1">{n}</code>
-                <span className="code text-[12px] text-ink-3">$env:SECRET_{n}</span>
+                <span className="code text-[12px] text-ink-3">{tr("$env:SECRET_{0}", n)}</span>
                 <IconButton
-                  label={`Delete ${n}`}
+                  label={tr("Delete {0}", n)}
                   tone="danger"
                   onClick={async () => {
                     await api.deleteSecret(n).catch((e) => toast.error(errorText(e)));
@@ -383,35 +397,35 @@ function Secrets() {
           </ul>
         )}
         <Button className="mt-3" size="sm" icon={<Plus className="size-3.5" />} onClick={() => setAdding(true)}>
-          Add secret
+          {tr("Add secret")}
         </Button>
       </div>
       <Modal
         open={adding}
         onClose={() => setAdding(false)}
-        title="Add secret"
+        title={tr("Add secret")}
         width={460}
         footer={
           <>
             <Button variant="ghost" onClick={() => setAdding(false)}>
-              Cancel
+              {tr("Cancel")}
             </Button>
             <Button variant="primary" loading={busy} disabled={!name.trim() || !value} onClick={add}>
-              Save secret
+              {tr("Save secret")}
             </Button>
           </>
         }
       >
         <div className="space-y-3">
           <label className="block text-[12.5px] font-semibold text-ink-2">
-            Name
+            {tr("Name")}
             <Input mono className="mt-1.5" value={name} onChange={(e) => setName(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, "_"))} placeholder="API_TOKEN" />
           </label>
           <label className="block text-[12.5px] font-semibold text-ink-2">
-            Value
+            {tr("Value")}
             <Input type="password" className="mt-1.5" value={value} onChange={(e) => setValue(e.target.value)} autoComplete="off" />
           </label>
-          <p className="text-[12px] text-ink-3">Commands and scripts can read it as the environment variable SECRET_{name || "NAME"}. It is hidden from run output.</p>
+          <p className="text-[12px] text-ink-3">{tr("Commands and scripts can read it as the environment variable SECRET_{0}. It is hidden from run output.", name || "NAME")}</p>
         </div>
       </Modal>
     </Section>

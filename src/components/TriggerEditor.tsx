@@ -11,10 +11,11 @@ import type { TaskOptions, Trigger, TriggerType } from "../lib/types";
 import { DaysOffEditor, describeDayOff } from "./DaysOff";
 import { PathInput } from "./PathInput";
 import { Checkbox, Field, IconButton, Input, NumberInput, Panel, Select, SettingRow, Switch } from "./ui";
+import { tr } from "../lib/i18n";
 
 export function DayPicker({ days, onChange }: { days: number[]; onChange: (d: number[]) => void }) {
   return (
-    <div className="flex gap-1" role="group" aria-label="Days of the week">
+    <div className="flex gap-1" role="group" aria-label={tr("Days of the week")}>
       {[1, 2, 3, 4, 5, 6, 0].map((d) => {
         const on = days.includes(d);
         return (
@@ -67,8 +68,8 @@ export function HotkeyInput({ value, onChange }: { value: string; onChange: (v: 
     <div className="flex items-center gap-2">
       <input
         readOnly
-        value={recording ? "Press the keys…" : value}
-        placeholder="Click, then press a shortcut"
+        value={recording ? tr("Press the keys…") : value}
+        placeholder={tr("Click, then press a shortcut")}
         onFocus={() => setRecording(true)}
         onBlur={() => setRecording(false)}
         onKeyDown={(e) => {
@@ -85,11 +86,11 @@ export function HotkeyInput({ value, onChange }: { value: string; onChange: (v: 
           }
         }}
         className={clsx("field-input code w-64 cursor-pointer", recording && "border-signal")}
-        aria-label="Keyboard shortcut"
+        aria-label={tr("Keyboard shortcut")}
       />
       {value && !recording && (
         <button type="button" className="text-[12.5px] font-medium text-ink-2 hover:text-ink" onClick={() => onChange("")}>
-          Clear
+          {tr("Clear")}
         </button>
       )}
     </div>
@@ -101,13 +102,13 @@ function TimesInput({ time, moreTimes = [], onChange }: { time: string; moreTime
   const all = [time, ...moreTimes];
   const set = (next: string[]) => onChange({ time: next[0], moreTimes: next.slice(1) });
   return (
-    <Field label={all.length > 1 ? "Times" : "Time"}>
+    <Field label={all.length > 1 ? tr("Times") : tr("Time")}>
       <div className="flex flex-wrap items-center gap-2">
         {all.map((t, i) => (
           <div key={i} className="flex items-center">
-            <Input type="time" className="w-32" aria-label={`Time ${i + 1}`} value={toTimeInput(t)} onChange={(e) => e.target.value && set(all.map((x, j) => (j === i ? fromTimeInput(e.target.value) : x)))} />
+            <Input type="time" className="w-32" aria-label={tr("Time {0}", i + 1)} value={toTimeInput(t)} onChange={(e) => e.target.value && set(all.map((x, j) => (j === i ? fromTimeInput(e.target.value) : x)))} />
             {all.length > 1 && (
-              <IconButton label={`Remove time ${i + 1}`} onClick={() => set(all.filter((_, j) => j !== i))}>
+              <IconButton label={tr("Remove time {0}", i + 1)} onClick={() => set(all.filter((_, j) => j !== i))}>
                 <X className="size-3.5" />
               </IconButton>
             )}
@@ -115,7 +116,7 @@ function TimesInput({ time, moreTimes = [], onChange }: { time: string; moreTime
         ))}
         <button type="button" className="inline-flex h-9 items-center gap-1 px-1.5 text-[12.5px] font-medium text-ink-2 hover:text-ink" onClick={() => set([...all, later(all[all.length - 1])])}>
           <Plus className="size-3.5" />
-          Add a time
+          {tr("Add a time")}
         </button>
       </div>
     </Field>
@@ -134,24 +135,24 @@ export function TriggerFields({ trigger, onChange }: { trigger: Trigger; onChang
   switch (trigger.type) {
     case "once":
       return (
-        <Field label="Date and time">
+        <Field label={tr("Date and time")}>
           <Input type="datetime-local" value={toDateTimeInput(trigger.at)} onChange={(e) => set({ at: fromDateTimeInput(e.target.value) })} />
         </Field>
       );
     case "interval":
       return (
         <div className="grid grid-cols-[120px_160px_1fr] gap-3">
-          <Field label="Every">
+          <Field label={tr("Every")}>
             <NumberInput min={1} value={trigger.every} onChange={(every) => set({ every })} />
           </Field>
-          <Field label="Unit">
+          <Field label={tr("Unit")}>
             <Select value={trigger.unit} onChange={(e) => set({ unit: e.target.value as "minutes" })}>
-              <option value="minutes">minutes</option>
-              <option value="hours">hours</option>
-              <option value="days">days</option>
+              <option value="minutes">{tr("minutes")}</option>
+              <option value="hours">{tr("hours")}</option>
+              <option value="days">{tr("days")}</option>
             </Select>
           </Field>
-          <Field label="Starting from">
+          <Field label={tr("Starting from")}>
             <Input type="datetime-local" value={toDateTimeInput(trigger.startAt)} onChange={(e) => set({ startAt: fromDateTimeInput(e.target.value) })} />
           </Field>
         </div>
@@ -163,22 +164,22 @@ export function TriggerFields({ trigger, onChange }: { trigger: Trigger; onChang
     case "weekly":
       return (
         <div className="flex flex-wrap items-end gap-4">
-          <Field label="Days">
+          <Field label={tr("Days")}>
             <DayPicker days={trigger.days} onChange={(days) => set({ days })} />
           </Field>
           <TimesInput time={trigger.time} moreTimes={trigger.moreTimes} onChange={set} />
-          <Field label="Repeat every" className="w-32">
+          <Field label={tr("Repeat every")} className="w-32">
             <NumberInput
               min={1}
               max={52}
-              suffix="weeks"
-              aria-label="Repeat every so many weeks"
+              suffix={tr("weeks")}
+              aria-label={tr("Repeat every so many weeks")}
               value={trigger.every ?? 1}
               onChange={(every) => set({ every, startsOn: every > 1 ? (trigger.startsOn ?? localNow().slice(0, 10)) : null })}
             />
           </Field>
           {(trigger.every ?? 1) > 1 && (
-            <Field label="Starting in the week of" className="w-44">
+            <Field label={tr("Starting in the week of")} className="w-44">
               <Input type="date" value={trigger.startsOn ?? ""} onChange={(e) => e.target.value && set({ startsOn: e.target.value })} />
             </Field>
           )}
@@ -187,17 +188,17 @@ export function TriggerFields({ trigger, onChange }: { trigger: Trigger; onChang
     case "monthly":
       return (
         <div className="flex flex-wrap items-end gap-4">
-          <Field label="Day of the month" className="w-48">
+          <Field label={tr("Day of the month")} className="w-48">
             <Select value={trigger.day} onChange={(e) => set({ day: Number(e.target.value) })}>
               {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
                 <option key={d} value={d}>
                   {d}
                 </option>
               ))}
-              <option value={-1}>Last day</option>
+              <option value={-1}>{tr("Last day")}</option>
             </Select>
           </Field>
-          <Field label="Time" className="w-40">
+          <Field label={tr("Time")} className="w-40">
             <Input type="time" value={toTimeInput(trigger.time)} onChange={(e) => set({ time: fromTimeInput(e.target.value) })} />
           </Field>
         </div>
@@ -205,7 +206,7 @@ export function TriggerFields({ trigger, onChange }: { trigger: Trigger; onChang
     case "monthlyWeekday":
       return (
         <div className="flex flex-wrap items-end gap-4">
-          <Field label="Which one" className="w-36">
+          <Field label={tr("Which one")} className="w-36">
             <Select value={trigger.week} onChange={(e) => set({ week: Number(e.target.value) })}>
               {WEEK_OF_MONTH.map(([w, label]) => (
                 <option key={w} value={w}>
@@ -214,7 +215,7 @@ export function TriggerFields({ trigger, onChange }: { trigger: Trigger; onChang
               ))}
             </Select>
           </Field>
-          <Field label="Day" className="w-40">
+          <Field label={tr("Day")} className="w-40">
             <Select value={trigger.weekday} onChange={(e) => set({ weekday: Number(e.target.value) })}>
               {[1, 2, 3, 4, 5, 6, 0].map((d) => (
                 <option key={d} value={d}>
@@ -223,7 +224,7 @@ export function TriggerFields({ trigger, onChange }: { trigger: Trigger; onChang
               ))}
             </Select>
           </Field>
-          <Field label="Time" className="w-40">
+          <Field label={tr("Time")} className="w-40">
             <Input type="time" value={toTimeInput(trigger.time)} onChange={(e) => set({ time: fromTimeInput(e.target.value) })} />
           </Field>
         </div>
@@ -231,7 +232,7 @@ export function TriggerFields({ trigger, onChange }: { trigger: Trigger; onChang
     case "yearly":
       return (
         <div className="flex flex-wrap items-end gap-4">
-          <Field label="Month" className="w-44">
+          <Field label={tr("Month")} className="w-44">
             <Select value={trigger.month} onChange={(e) => set({ month: Number(e.target.value) })}>
               {MONTHS.map((m, i) => (
                 <option key={m} value={i + 1}>
@@ -240,17 +241,17 @@ export function TriggerFields({ trigger, onChange }: { trigger: Trigger; onChang
               ))}
             </Select>
           </Field>
-          <Field label="Day" className="w-24">
+          <Field label={tr("Day")} className="w-24">
             <NumberInput min={1} max={31} value={trigger.day} onChange={(day) => set({ day })} />
           </Field>
-          <Field label="Time" className="w-40">
+          <Field label={tr("Time")} className="w-40">
             <Input type="time" value={toTimeInput(trigger.time)} onChange={(e) => set({ time: fromTimeInput(e.target.value) })} />
           </Field>
         </div>
       );
     case "cron":
       return (
-        <Field label="Cron expression" hint="minute hour day-of-month month day-of-week — e.g. “*/15 8-18 * * 1-5” runs every 15 minutes during working hours.">
+        <Field label={tr("Cron expression")} hint={tr("minute hour day-of-month month day-of-week — e.g. “*/15 8-18 * * 1-5” runs every 15 minutes during working hours.")}>
           <Input mono value={trigger.expression} onChange={(e) => set({ expression: e.target.value })} />
         </Field>
       );
@@ -258,67 +259,67 @@ export function TriggerFields({ trigger, onChange }: { trigger: Trigger; onChang
     case "logon":
       return (
         <Field
-          label="Delay"
+          label={tr("Delay")}
           className="w-48"
-          hint={trigger.type === "startup" ? "Runs once per boot, when Smart Scheduler starts within 10 minutes of the computer starting." : "Runs when Windows signs you in and starts Smart Scheduler."}
+          hint={trigger.type === "startup" ? tr("Runs once per boot, when Smart Scheduler starts within 10 minutes of the computer starting.") : tr("Runs when Windows signs you in and starts Smart Scheduler.")}
         >
-          <NumberInput suffix="sec" value={trigger.delaySecs} onChange={(delaySecs) => set({ delaySecs })} />
+          <NumberInput suffix={tr("sec")} value={trigger.delaySecs} onChange={(delaySecs) => set({ delaySecs })} />
         </Field>
       );
     case "processStarted":
     case "processStopped":
       return (
-        <Field label="Program" hint="The executable name as shown in Task Manager → Details.">
+        <Field label={tr("Program")} hint={tr("The executable name as shown in Task Manager → Details.")}>
           <ProcessInput value={trigger.process} onChange={(process) => set({ process })} />
         </Field>
       );
     case "fileChanged":
       return (
         <div className="space-y-3">
-          <Field label="Folder to watch">
+          <Field label={tr("Folder to watch")}>
             <PathInput kind="folder" value={trigger.path} onChange={(path) => set({ path })} placeholder="C:\Users\you\Downloads" />
           </Field>
           <div className="flex flex-wrap items-end gap-4">
-            <Field label="When a file" className="w-44">
+            <Field label={tr("When a file")} className="w-44">
               <Select value={trigger.event} onChange={(e) => set({ event: e.target.value as "any" })}>
-                <option value="created">appears</option>
-                <option value="modified">is modified</option>
-                <option value="removed">is deleted</option>
-                <option value="any">changes in any way</option>
+                <option value="created">{tr("appears")}</option>
+                <option value="modified">{tr("is modified")}</option>
+                <option value="removed">{tr("is deleted")}</option>
+                <option value="any">{tr("changes in any way")}</option>
               </Select>
             </Field>
-            <Field label="Matching" className="w-44" hint="Leave empty for any file">
+            <Field label={tr("Matching")} className="w-44" hint={tr("Leave empty for any file")}>
               <Input mono value={trigger.pattern} onChange={(e) => set({ pattern: e.target.value })} placeholder="*.pdf" />
             </Field>
             <div className="pb-6">
               <Checkbox checked={trigger.recursive} onChange={(recursive) => set({ recursive })}>
-                Include subfolders
+                {tr("Include subfolders")}
               </Checkbox>
             </div>
           </div>
-          <p className="text-[12px] text-ink-3">Fires once the folder is quiet for 1.5 seconds, so large copies finish first. Use {"{{file}}"} in actions for the file's path.</p>
+          <p className="text-[12px] text-ink-3">{tr("Fires once the folder is quiet for 1.5 seconds, so large copies finish first. Use {{file}} in actions for the file's path.")}</p>
         </div>
       );
     case "hotkey":
       return (
-        <Field label="Shortcut" hint="Works anywhere in Windows, even with this window closed. Use at least one of Ctrl, Alt, Shift or Win plus a key.">
+        <Field label={tr("Shortcut")} hint={tr("Works anywhere in Windows, even with this window closed. Use at least one of Ctrl, Alt, Shift or Win plus a key.")}>
           <HotkeyInput value={trigger.accelerator} onChange={(accelerator) => set({ accelerator })} />
         </Field>
       );
     case "network":
       return (
         <div className="flex flex-wrap items-end gap-4">
-          <Field label="When" className="w-64">
+          <Field label={tr("When")} className="w-64">
             <Select value={trigger.event} onChange={(e) => set({ event: e.target.value as "online" })}>
-              <option value="wifiConnected">this PC joins a Wi-Fi network</option>
-              <option value="wifiDisconnected">this PC leaves a Wi-Fi network</option>
-              <option value="online">the internet connection comes back</option>
-              <option value="offline">the internet connection is lost</option>
+              <option value="wifiConnected">{tr("this PC joins a Wi-Fi network")}</option>
+              <option value="wifiDisconnected">{tr("this PC leaves a Wi-Fi network")}</option>
+              <option value="online">{tr("the internet connection comes back")}</option>
+              <option value="offline">{tr("the internet connection is lost")}</option>
             </Select>
           </Field>
           {(trigger.event === "wifiConnected" || trigger.event === "wifiDisconnected") && (
-            <Field label="Network name" className="w-56" hint="Leave empty for any network">
-              <Input value={trigger.ssid} onChange={(e) => set({ ssid: e.target.value })} placeholder="Office-WiFi" />
+            <Field label={tr("Network name")} className="w-56" hint={tr("Leave empty for any network")}>
+              <Input value={trigger.ssid} onChange={(e) => set({ ssid: e.target.value })} placeholder={tr("Office-WiFi")} />
             </Field>
           )}
         </div>
@@ -326,15 +327,15 @@ export function TriggerFields({ trigger, onChange }: { trigger: Trigger; onChang
     case "power":
       return (
         <div className="flex flex-wrap items-end gap-4">
-          <Field label="When" className="w-64">
+          <Field label={tr("When")} className="w-64">
             <Select value={trigger.event} onChange={(e) => set({ event: e.target.value as "unplugged" })}>
-              <option value="unplugged">the charger is unplugged</option>
-              <option value="pluggedIn">the charger is plugged in</option>
-              <option value="batteryBelow">the battery drops below</option>
+              <option value="unplugged">{tr("the charger is unplugged")}</option>
+              <option value="pluggedIn">{tr("the charger is plugged in")}</option>
+              <option value="batteryBelow">{tr("the battery drops below")}</option>
             </Select>
           </Field>
           {trigger.event === "batteryBelow" && (
-            <Field label="Battery level" className="w-32">
+            <Field label={tr("Battery level")} className="w-32">
               <NumberInput min={1} max={99} suffix="%" value={trigger.threshold} onChange={(threshold) => set({ threshold })} />
             </Field>
           )}
@@ -344,35 +345,34 @@ export function TriggerFields({ trigger, onChange }: { trigger: Trigger; onChang
       return (
         <div className="space-y-3">
           <div className="flex flex-wrap items-end gap-4">
-            <Field label="When a drive is" className="w-44">
+            <Field label={tr("When a drive is")} className="w-44">
               <Select value={trigger.event} onChange={(e) => set({ event: e.target.value as "connected" })}>
-                <option value="connected">connected</option>
-                <option value="removed">removed</option>
+                <option value="connected">{tr("connected")}</option>
+                <option value="removed">{tr("removed")}</option>
               </Select>
             </Field>
-            <Field label="Drive name" className="w-56" hint="Leave empty for any drive">
+            <Field label={tr("Drive name")} className="w-56" hint={tr("Leave empty for any drive")}>
               <Input value={trigger.label} onChange={(e) => set({ label: e.target.value })} placeholder="BACKUP" />
             </Field>
           </div>
           <p className="text-[12px] text-ink-3">
-            USB sticks, external disks and memory cards. The drive name is the label shown in File Explorer. Steps can use {"{{drive}}"} (e.g. E:\)
-            and {"{{driveLabel}}"}.
+            {tr("USB sticks, external disks and memory cards. The drive name is the label shown in File Explorer. Steps can use {{drive}} (e.g. E:\\) and {{driveLabel}}.")}
           </p>
         </div>
       );
     case "session":
       return (
         <div className="space-y-3">
-          <Field label="When" className="w-64">
+          <Field label={tr("When")} className="w-64">
             <Select value={trigger.event} onChange={(e) => set({ event: e.target.value as "lock" })}>
-              <option value="lock">the screen is locked</option>
-              <option value="unlock">the screen is unlocked</option>
-              <option value="sleep">the PC goes to sleep</option>
-              <option value="wake">the PC wakes from sleep</option>
+              <option value="lock">{tr("the screen is locked")}</option>
+              <option value="unlock">{tr("the screen is unlocked")}</option>
+              <option value="sleep">{tr("the PC goes to sleep")}</option>
+              <option value="wake">{tr("the PC wakes from sleep")}</option>
             </Select>
           </Field>
           {trigger.event === "sleep" && (
-            <p className="text-[12px] text-ink-3">Windows gives apps only a moment before sleeping, so keep these steps quick (mute, pause media, lock).</p>
+            <p className="text-[12px] text-ink-3">{tr("Windows gives apps only a moment before sleeping, so keep these steps quick (mute, pause media, lock).")}</p>
           )}
         </div>
       );
@@ -381,35 +381,35 @@ export function TriggerFields({ trigger, onChange }: { trigger: Trigger; onChang
       return (
         <div className="space-y-3">
           <div className="flex flex-wrap items-end gap-3">
-            <Field label="When" className="w-48">
+            <Field label={tr("When")} className="w-48">
               <Select value={trigger.metric} onChange={(e) => set({ metric: e.target.value as "cpuPercent" })}>
-                <option value="cpuPercent">CPU usage</option>
-                <option value="memoryPercent">Memory usage</option>
-                <option value="diskFreePercent">Free disk space</option>
-                <option value="idleSeconds">I've been idle (no input)</option>
+                <option value="cpuPercent">{tr("CPU usage")}</option>
+                <option value="memoryPercent">{tr("Memory usage")}</option>
+                <option value="diskFreePercent">{tr("Free disk space")}</option>
+                <option value="idleSeconds">{tr("I've been idle (no input)")}</option>
               </Select>
             </Field>
-            <Field label="Is" className="w-32">
+            <Field label={tr("Is")} className="w-32">
               <Select value={trigger.comparison} onChange={(e) => set({ comparison: e.target.value as "above" })}>
-                <option value="above">above</option>
-                <option value="below">below</option>
+                <option value="above">{tr("above")}</option>
+                <option value="below">{tr("below")}</option>
               </Select>
             </Field>
-            <Field label="Threshold" className="w-32">
+            <Field label={tr("Threshold")} className="w-32">
               <NumberInput suffix={unit} value={trigger.threshold} onChange={(threshold) => set({ threshold })} />
             </Field>
             {trigger.metric === "diskFreePercent" && (
-              <Field label="Drive" className="w-28">
+              <Field label={tr("Drive")} className="w-28">
                 <Input mono value={trigger.disk} onChange={(e) => set({ disk: e.target.value })} placeholder="C:\" />
               </Field>
             )}
           </div>
           <div className="flex flex-wrap gap-3">
-            <Field label="For at least" className="w-36">
-              <NumberInput suffix="sec" value={trigger.sustainSecs} onChange={(sustainSecs) => set({ sustainSecs })} />
+            <Field label={tr("For at least")} className="w-36">
+              <NumberInput suffix={tr("sec")} value={trigger.sustainSecs} onChange={(sustainSecs) => set({ sustainSecs })} />
             </Field>
-            <Field label="Wait between runs" className="w-40">
-              <NumberInput suffix="sec" value={trigger.cooldownSecs} onChange={(cooldownSecs) => set({ cooldownSecs })} />
+            <Field label={tr("Wait between runs")} className="w-40">
+              <NumberInput suffix={tr("sec")} value={trigger.cooldownSecs} onChange={(cooldownSecs) => set({ cooldownSecs })} />
             </Field>
           </div>
         </div>
@@ -421,14 +421,14 @@ export function TriggerFields({ trigger, onChange }: { trigger: Trigger; onChang
 function TriggerTypeSelect({ value, onChange }: { value: TriggerType; onChange: (t: TriggerType) => void }) {
   return (
     <Select value={value} onChange={(e) => onChange(e.target.value as TriggerType)} className="w-64">
-      <optgroup label="On a schedule">
+      <optgroup label={tr("On a schedule")}>
         {TIME_TRIGGERS.map((t) => (
           <option key={t} value={t}>
             {TRIGGERS[t].label}
           </option>
         ))}
       </optgroup>
-      <optgroup label="When something happens">
+      <optgroup label={tr("When something happens")}>
         {EVENT_TRIGGERS.map((t) => (
           <option key={t} value={t}>
             {TRIGGERS[t].label}
@@ -458,7 +458,7 @@ export function TriggerList({ triggers, options, onChange }: { triggers: Trigger
               <Icon className="size-4 text-signal-text" />
               <TriggerTypeSelect value={t.type} onChange={(type) => onChange(triggers.map((x, j) => (j === i ? TRIGGERS[type].make() : x)))} />
               <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink-2">{describeTrigger(t)}</span>
-              <IconButton label="Remove trigger" tone="danger" onClick={() => onChange(triggers.filter((_, j) => j !== i))}>
+              <IconButton label={tr("Remove trigger")} tone="danger" onClick={() => onChange(triggers.filter((_, j) => j !== i))}>
                 <Trash2 className="size-4" />
               </IconButton>
             </div>
@@ -477,14 +477,14 @@ export function TriggerList({ triggers, options, onChange }: { triggers: Trigger
           className="inline-flex h-9 items-center gap-1.5 rounded-md border border-dashed border-line-strong px-3 text-[13px] font-medium text-ink-2 hover:border-signal hover:text-ink"
         >
           <Plus className="size-4" />
-          {triggers.length ? "Add another trigger" : "Add trigger"}
+          {triggers.length ? tr("Add another trigger") : tr("Add trigger")}
         </button>
       </div>
-      {triggers.length === 0 && <p className="text-[12.5px] text-ink-3">Without a trigger the task only runs when you press “Run now” or another workflow calls it.</p>}
+      {triggers.length === 0 && <p className="text-[12.5px] text-ink-3">{tr("Without a trigger the task only runs when you press “Run now” or another workflow calls it.")}</p>}
 
       {preview.length > 0 && (
         <div className="rounded-lg bg-sunken px-4 py-3">
-          <div className="mb-1.5 text-[12.5px] font-semibold text-ink-2">Next runs</div>
+          <div className="mb-1.5 text-[12.5px] font-semibold text-ink-2">{tr("Next runs")}</div>
           <ol className="space-y-0.5 text-[13px]">
             {preview.map((p) => (
               <li key={p} className="num flex gap-3">
@@ -506,38 +506,38 @@ export function ScheduleLimits({ options, onChange }: { options: TaskOptions; on
   const set = (patch: Partial<TaskOptions>) => onChange({ ...options, ...patch });
   return (
     <section>
-      <h3 className="mb-2 text-[14px]">Days it doesn't run</h3>
+      <h3 className="mb-2 text-[14px]">{tr("Days it doesn't run")}</h3>
       <Panel className="divide-y divide-line px-5 py-1">
         <SettingRow
-          title="Skip my days off"
+          title={tr("Skip my days off")}
           description={
             daysOff.length ? (
               <>
-                {daysOff.slice(0, 3).map((d) => d.name || describeDayOff(d)).join(", ")}
-                {daysOff.length > 3 && ` +${daysOff.length - 3}`}. <Link to="/settings" className="underline hover:text-ink">Change them in Settings</Link>
+                {daysOff.slice(0, 3).map((d) => d.name || describeDayOff(d)).join(tr(", "))}
+                {daysOff.length > 3 && ` +${daysOff.length - 3}`}. <Link to="/settings" className="underline hover:text-ink">{tr("Change them in Settings")}</Link>
               </>
             ) : (
               <>
-                You haven't added any yet. <Link to="/settings" className="underline hover:text-ink">Add holidays and vacations in Settings</Link>
+                {tr("You haven't added any yet.")}{" "}<Link to="/settings" className="underline hover:text-ink">{tr("Add holidays and vacations in Settings")}</Link>
               </>
             )
           }
         >
-          <Switch checked={!!options.skipDaysOff} label="Skip my days off" onChange={(skipDaysOff) => set({ skipDaysOff })} />
+          <Switch checked={!!options.skipDaysOff} label={tr("Skip my days off")} onChange={(skipDaysOff) => set({ skipDaysOff })} />
         </SettingRow>
-        <SettingRow title="Last day" description="Optional. The task stops running on its own after this day.">
+        <SettingRow title={tr("Last day")} description={tr("Optional. The task stops running on its own after this day.")}>
           <div className="flex items-center gap-1">
-            <Input type="date" className="w-40" aria-label="Last day" value={options.endsOn ?? ""} onChange={(e) => set({ endsOn: e.target.value || null })} />
+            <Input type="date" className="w-40" aria-label={tr("Last day")} value={options.endsOn ?? ""} onChange={(e) => set({ endsOn: e.target.value || null })} />
             {options.endsOn && (
-              <IconButton label="Remove the last day" onClick={() => set({ endsOn: null })}>
+              <IconButton label={tr("Remove the last day")} onClick={() => set({ endsOn: null })}>
                 <X className="size-4" />
               </IconButton>
             )}
           </div>
         </SettingRow>
         <div className="py-3.5">
-          <div className="text-[13.5px] font-medium">Other days to skip</div>
-          <p className="mt-0.5 mb-3 text-[12.5px] text-ink-2">Only for this task.</p>
+          <div className="text-[13.5px] font-medium">{tr("Other days to skip")}</div>
+          <p className="mt-0.5 mb-3 text-[12.5px] text-ink-2">{tr("Only for this task.")}</p>
           <DaysOffEditor value={options.skipDates ?? []} onChange={(skipDates) => set({ skipDates })} />
         </div>
       </Panel>

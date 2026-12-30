@@ -28,7 +28,7 @@ async function open(path: string) {
     user: userEvent.setup(),
     /** The task runs, and the app refetches everything as it does after a run. */
     runs: async (id: string) => {
-      await invoke("run_task", { id });
+      await invoke("run_task_now", { id });
       await refetch(queryClient);
     },
     refetch: () => refetch(queryClient),

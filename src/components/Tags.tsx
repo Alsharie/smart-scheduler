@@ -1,5 +1,6 @@
 import { X } from "lucide-react";
 import { useId, useState } from "react";
+import { tr } from "../lib/i18n";
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
@@ -22,16 +23,16 @@ export function TagsInput({ value, onChange, suggestions }: { value: string[]; o
       {value.map((t) => (
         <span key={t} className="inline-flex items-center gap-1 rounded bg-sunken py-0.5 ps-2 pe-1 text-[12.5px]">
           {t}
-          <button type="button" aria-label={`Remove ${t}`} className="rounded text-ink-3 hover:text-ink" onClick={() => onChange(value.filter((x) => x !== t))}>
+          <button type="button" aria-label={tr("Remove {0}", t)} className="rounded text-ink-3 hover:text-ink" onClick={() => onChange(value.filter((x) => x !== t))}>
             <X className="size-3.5" />
           </button>
         </span>
       ))}
       <input
         list={listId}
-        aria-label="Add a tag"
+        aria-label={tr("Add a tag")}
         className="min-w-28 flex-1 bg-transparent py-0.5 outline-none"
-        placeholder={value.length ? "" : "Work"}
+        placeholder={value.length ? "" : tr("Work")}
         value={text}
         onChange={(e) => (e.target.value.endsWith(",") ? add(e.target.value.slice(0, -1)) : setText(e.target.value))}
         onKeyDown={(e) => {

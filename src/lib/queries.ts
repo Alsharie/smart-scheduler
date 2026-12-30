@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { toast } from "sonner";
 import { api, errorText } from "./api";
 import type { RunFilter, Settings, Task, UpdateInfo } from "./types";
+import { tr } from "./i18n";
 
 export const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 5_000, refetchOnWindowFocus: false, retry: 1 } },
@@ -105,8 +106,8 @@ export function useTaskActions() {
       mutationFn: (t: Task) => api.runTaskNow(t.id),
       onSuccess: (runId, t) =>
         runId === null
-          ? toast.info(`“${t.name}” is already running`)
-          : toast.success(`Started “${t.name}”`),
+          ? toast.info(tr("“{0}” is already running", t.name))
+          : toast.success(tr("Started “{0}”", t.name)),
       onError,
     }),
     setEnabled: useMutation({
@@ -127,7 +128,7 @@ export function useTaskActions() {
           }
           refresh();
         };
-        toast.success(list.length === 1 ? `Deleted “${list[0].name}”` : `Deleted ${list.length} tasks`, { duration: 10_000, action: { label: "Undo", onClick: undo } });
+        toast.success(list.length === 1 ? tr("Deleted “{0}”", list[0].name) : tr("Deleted {0} tasks", list.length), { duration: 10_000, action: { label: tr("Undo"), onClick: undo } });
       },
       onSettled: refresh,
       onError,
@@ -149,7 +150,7 @@ export function useTaskActions() {
       mutationFn: (t: Task) => api.duplicateTask(t.id),
       onSuccess: (copy) => {
         refresh();
-        toast.success(`Created “${copy.name}” (disabled)`);
+        toast.success(tr("Created “{0}” (disabled)", copy.name));
       },
       onError,
     }),
@@ -157,7 +158,7 @@ export function useTaskActions() {
       mutationFn: (t: Task) => api.approveTask(t.id),
       onSuccess: (t) => {
         refresh();
-        toast.success(`Approved “${t.name}”`);
+        toast.success(tr("Approved “{0}”", t.name));
       },
       onError,
     }),
@@ -181,7 +182,7 @@ export function useEngineControls() {
       onSuccess: (_, paused) => {
         qc.invalidateQueries({ queryKey: keys.status });
         qc.invalidateQueries({ queryKey: keys.settings });
-        toast(paused ? "All automations paused" : "Automations resumed");
+        toast(paused ? tr("All automations paused") : tr("Automations resumed"));
       },
       onError,
     }),
@@ -189,7 +190,7 @@ export function useEngineControls() {
       mutationFn: api.emergencyStop,
       onSuccess: (n) => {
         qc.invalidateQueries({ queryKey: keys.status });
-        toast.warning(`Emergency stop: ${n} run(s) cancelled, all automations paused`);
+        toast.warning(tr("Emergency stop: {0} run(s) cancelled, all automations paused", n));
       },
       onError,
     }),

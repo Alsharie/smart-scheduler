@@ -2,6 +2,7 @@ import { AlertTriangle, RotateCcw } from "lucide-react";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { api } from "../lib/api";
 import { Button } from "./ui";
+import { tr } from "../lib/i18n";
 
 type Props = {
   children: ReactNode;
@@ -40,14 +41,13 @@ export class ErrorBoundary extends Component<Props, State> {
       <div className={whole ? "flex h-full items-center justify-center bg-surface p-6" : "px-8 py-16"}>
         <div className="mx-auto flex max-w-[52ch] flex-col items-center text-center">
           <AlertTriangle className="mb-3 size-7 text-bad" />
-          <h2 className="text-[17px]">{whole ? "Smart Scheduler hit a problem" : "This page hit a problem"}</h2>
+          <h2 className="text-[17px]">{whole ? tr("Smart Scheduler hit a problem") : tr("This page hit a problem")}</h2>
           <p className="mt-1.5 text-[13.5px] text-ink-2">
-            Your tasks are safe and automations keep running in the background. The error was written to the log
-            file{whole ? "" : "; other pages still work"}.
+            {tr("Your tasks are safe and automations keep running in the background. The error was written to the log file{0}.", whole ? "" : tr("; other pages still work"))}
           </p>
           <pre
             data-selectable
-            className="mt-4 max-h-32 w-full overflow-auto rounded-md border border-line bg-sunken px-3 py-2 text-left font-mono text-[11.5px] text-ink-2"
+            className="mt-4 max-h-32 w-full overflow-auto rounded-md border border-line bg-sunken px-3 py-2 text-start font-mono text-[11.5px] text-ink-2"
           >
             {error.message || String(error)}
           </pre>
@@ -57,9 +57,9 @@ export class ErrorBoundary extends Component<Props, State> {
               icon={<RotateCcw className="size-4" />}
               onClick={() => (whole ? location.reload() : this.setState({ error: null }))}
             >
-              {whole ? "Reload" : "Try again"}
+              {whole ? tr("Reload") : tr("Try again")}
             </Button>
-            <Button onClick={() => api.openLogFolder().catch(() => {})}>Open log folder</Button>
+            <Button onClick={() => api.openLogFolder().catch(() => {})}>{tr("Open log folder")}</Button>
           </div>
         </div>
       </div>

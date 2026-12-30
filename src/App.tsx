@@ -14,6 +14,7 @@ import { TaskEditor } from "./pages/TaskEditor";
 import { Tasks } from "./pages/Tasks";
 import { Triggers } from "./pages/Triggers";
 import { WorkflowBuilder } from "./pages/WorkflowBuilder";
+import { isRtl, language } from "./lib/i18n";
 
 export function useTheme() {
   const { data } = useSettings();
@@ -28,6 +29,11 @@ export function useTheme() {
     mq.addEventListener("change", apply);
     return () => mq.removeEventListener("change", apply);
   }, [pref]);
+  // Texts are chosen as the page loads, so another language means loading it again.
+  const chosen = data?.language;
+  useEffect(() => {
+    if (chosen && chosen !== language) location.reload();
+  }, [chosen]);
 }
 
 /** The launcher asks the main window to open a page ("navigate" event). */
@@ -71,7 +77,8 @@ function Shell() {
       </div>
       <ImportReportDialog />
       <Toaster
-        position="bottom-right"
+        position={isRtl() ? "bottom-left" : "bottom-right"}
+        dir={isRtl() ? "rtl" : "ltr"}
         toastOptions={{
           style: { background: "var(--panel)", color: "var(--ink)", border: "1px solid var(--line)", fontFamily: "var(--font-sans)" },
         }}

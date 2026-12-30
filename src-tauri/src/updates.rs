@@ -195,10 +195,11 @@ fn announce(app: &AppHandle, version: &str) {
         return;
     }
     notified.push(version.to_string());
+    let s = app.state::<crate::AppState>().engine.settings();
     let _ = app
         .notification()
         .builder()
-        .title(format!("Smart Scheduler {version} is available"))
-        .body("Open Settings → Updates to install it.")
+        .title(s.pick(format!("Smart Scheduler {version} is available"), format!("يتوفر Smart Scheduler {version}")))
+        .body(s.pick("Open Settings → Updates to install it.", "افتح الإعدادات ← التحديثات لتثبيته."))
         .show();
 }

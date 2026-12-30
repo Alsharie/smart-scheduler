@@ -1348,6 +1348,17 @@ pub struct Settings {
     pub language: String,
 }
 
+impl Settings {
+    /// The text in the language the user chose for the interface.
+    pub fn pick<T>(&self, english: T, arabic: T) -> T {
+        if self.language == "ar" {
+            arabic
+        } else {
+            english
+        }
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {

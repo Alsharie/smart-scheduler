@@ -4,6 +4,7 @@ import { useTheme } from "../App";
 import { Button } from "../components/ui";
 import { api } from "../lib/api";
 import type { PromptRequest } from "../lib/types";
+import { tr } from "../lib/i18n";
 
 function remainingSecs(p: PromptRequest): number | null {
   if (!p.timeoutSecs) return null;
@@ -52,8 +53,8 @@ export function PromptWindow({ id }: { id: string }) {
   if (prompt === null) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-4 bg-panel p-6 text-center text-ink">
-        <p className="text-[14px] text-ink-2">This question isn’t waiting for an answer any more.</p>
-        <Button onClick={() => answer(null)}>Close</Button>
+        <p className="text-[14px] text-ink-2">{tr("This question isn’t waiting for an answer any more.")}</p>
+        <Button onClick={() => answer(null)}>{tr("Close")}</Button>
       </div>
     );
   }
@@ -74,7 +75,7 @@ export function PromptWindow({ id }: { id: string }) {
                 answer(text);
               }}
             >
-              <input autoFocus className="field-input" value={text} onChange={(e) => setText(e.target.value)} aria-label="Your answer" />
+              <input autoFocus className="field-input" value={text} onChange={(e) => setText(e.target.value)} aria-label={tr("Your answer")} />
             </form>
           )}
         </div>
@@ -84,10 +85,10 @@ export function PromptWindow({ id }: { id: string }) {
           {prompt.input ? (
             <>
               <Button disabled={sent} onClick={() => answer(null)}>
-                Cancel
+                {tr("Cancel")}
               </Button>
               <Button variant="primary" disabled={sent} onClick={() => answer(text)}>
-                OK{countdown && prompt.defaultAnswer ? ` (${countdown})` : ""}
+                {tr("OK{0}", countdown && prompt.defaultAnswer ? ` (${countdown})` : "")}
               </Button>
             </>
           ) : (
@@ -102,10 +103,8 @@ export function PromptWindow({ id }: { id: string }) {
             })
           )}
         </div>
-        <p className="mt-2 text-right text-[11.5px] text-ink-3">
-          From “{prompt.taskName}”
-          {countdown && !prompt.defaultAnswer ? ` · stops in ${countdown} without an answer` : ""}
-          {" · Esc to dismiss"}
+        <p className="mt-2 text-end text-[11.5px] text-ink-3">
+          {tr("From “{0}”{1} · Esc to dismiss", prompt.taskName, countdown && !prompt.defaultAnswer ? tr(" · stops in {0} without an answer", countdown) : "")}
         </p>
       </div>
     </div>

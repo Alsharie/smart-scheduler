@@ -17,16 +17,17 @@ import { useState } from "react";
 import { NavLink } from "react-router-dom";
 import { useEngineControls, useEngineStatus, useSettings, useStats, useUpdate } from "../lib/queries";
 import { ConfirmDialog, Kbd } from "./ui";
+import { tr } from "../lib/i18n";
 
 const NAV = [
-  { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
-  { to: "/tasks", label: "Scheduled tasks", icon: ListChecks },
-  { to: "/create", label: "Create automation", icon: Plus },
-  { to: "/actions", label: "Action library", icon: Zap },
-  { to: "/workflows", label: "Workflow builder", icon: Workflow },
-  { to: "/triggers", label: "Event triggers", icon: Radar },
-  { to: "/history", label: "Execution history", icon: History },
-  { to: "/settings", label: "Settings", icon: SettingsIcon },
+  { to: "/", label: tr("Dashboard"), icon: LayoutDashboard, end: true },
+  { to: "/tasks", label: tr("Scheduled tasks"), icon: ListChecks },
+  { to: "/create", label: tr("Create automation"), icon: Plus },
+  { to: "/actions", label: tr("Action library"), icon: Zap },
+  { to: "/workflows", label: tr("Workflow builder"), icon: Workflow },
+  { to: "/triggers", label: tr("Event triggers"), icon: Radar },
+  { to: "/history", label: tr("Execution history"), icon: History },
+  { to: "/settings", label: tr("Settings"), icon: SettingsIcon },
 ];
 
 function Mark() {
@@ -58,11 +59,11 @@ export function Sidebar() {
         <Mark />
         <div className="leading-tight">
           <div className="font-display text-[16px] font-semibold tracking-tight">Smart Scheduler</div>
-          <div className="text-[11.5px] text-rail-ink-dim">Automation for this PC</div>
+          <div className="text-[11.5px] text-rail-ink-dim">{tr("Automation for this PC")}</div>
         </div>
       </div>
 
-      <nav className="flex flex-col gap-0.5 px-3" aria-label="Main">
+      <nav className="flex flex-col gap-0.5 px-3" aria-label={tr("Main")}>
         {NAV.map(({ to, label, icon: Icon, end }) => (
           <NavLink
             key={to}
@@ -77,11 +78,11 @@ export function Sidebar() {
           >
             {({ isActive }) => (
               <>
-                <span className={clsx("absolute top-2 bottom-2 left-0 w-[3px] rounded-r bg-signal transition-opacity", isActive ? "opacity-100" : "opacity-0")} />
+                <span className={clsx("absolute top-2 bottom-2 start-0 w-[3px] rounded-e bg-signal transition-opacity", isActive ? "opacity-100" : "opacity-0")} />
                 <Icon className={clsx("size-[18px]", isActive ? "text-signal" : "text-rail-ink-dim group-hover:text-rail-ink")} strokeWidth={1.8} />
                 <span className="flex-1">{label}</span>
                 {to === "/tasks" && !!stats?.needsApproval && (
-                  <span title="Tasks waiting for your approval" className="rounded-full bg-signal px-1.5 text-[11px] font-semibold text-signal-ink">
+                  <span title={tr("Tasks waiting for your approval")} className="rounded-full bg-signal px-1.5 text-[11px] font-semibold text-signal-ink">
                     {stats.needsApproval}
                   </span>
                 )}
@@ -99,7 +100,7 @@ export function Sidebar() {
           >
             <Download className="size-4 shrink-0 text-signal" />
             <span className="min-w-0 truncate">
-              Update available <span className="text-rail-ink-dim">· {update.available.version}</span>
+              {tr("Update available")}{" "}<span className="text-rail-ink-dim">· {update.available.version}</span>
             </span>
           </NavLink>
         )}
@@ -111,10 +112,10 @@ export function Sidebar() {
                 paused ? "bg-signal" : running ? "pulse bg-[var(--run)]" : "bg-[var(--ok)]",
               )}
             />
-            <span className="font-semibold text-white">{paused ? "Paused" : running ? `${running} running` : "Scheduler on"}</span>
+            <span className="font-semibold text-white">{paused ? tr("Paused") : running ? tr("{0} running", running) : tr("Scheduler on")}</span>
           </div>
           <p className="mt-1 text-[12px] leading-snug text-rail-ink-dim">
-            {paused ? "Nothing runs on schedule until you resume." : "Runs in the background, even with this window closed."}
+            {paused ? tr("Nothing runs on schedule until you resume.") : tr("Runs in the background, even with this window closed.")}
           </p>
           <div className="mt-3 flex gap-2">
             <button
@@ -123,15 +124,15 @@ export function Sidebar() {
               className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md border border-white/10 py-1.5 text-[12.5px] font-medium text-white hover:bg-white/5"
             >
               {paused ? <CirclePlay className="size-4" /> : <CirclePause className="size-4" />}
-              {paused ? "Resume" : "Pause all"}
+              {paused ? tr("Resume") : tr("Pause all")}
             </button>
             <button
               onClick={() => setConfirmStop(true)}
-              title="Emergency stop: cancel everything and pause"
+              title={tr("Emergency stop: cancel everything and pause")}
               className="inline-flex items-center justify-center gap-1.5 rounded-md bg-[var(--bad)] px-2.5 py-1.5 text-[12.5px] font-semibold text-white hover:brightness-110"
             >
               <OctagonX className="size-4" />
-              Stop
+              {tr("Stop")}
             </button>
           </div>
         </div>
@@ -139,19 +140,18 @@ export function Sidebar() {
 
       <ConfirmDialog
         open={confirmStop}
-        title="Emergency stop"
-        confirmLabel="Stop everything"
+        title={tr("Emergency stop")}
+        confirmLabel={tr("Stop everything")}
         loading={emergencyStop.isPending}
         onClose={() => setConfirmStop(false)}
         onConfirm={() => emergencyStop.mutate(undefined, { onSettled: () => setConfirmStop(false) })}
       >
         <p>
-          Cancels {running ? `the ${running} automation(s) running now` : "any running automation"}, kills the programs and scripts they started, and
-          pauses all schedules until you resume.
+          {tr("Cancels {0}, kills the programs and scripts they started, and pauses all schedules until you resume.", running ? tr("the {0} automation(s) running now", running) : tr("any running automation"))}
         </p>
         {hotkey && (
           <p className="mt-3">
-            Works from anywhere with <Kbd>{hotkey}</Kbd>, even when this window is closed.
+            {tr("Works from anywhere with")}{" "}<Kbd>{hotkey}</Kbd>{tr(", even when this window is closed.")}
           </p>
         )}
       </ConfirmDialog>

@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useBlocker } from "react-router-dom";
 import { ConfirmDialog } from "../components/ui";
 import type { Task } from "./types";
+import { tr } from "./i18n";
 
 /** The parts of a task that people edit; the engine keeps the rest up to date. */
 function editable(t: Task) {
@@ -52,8 +53,8 @@ export function useLeaveGuard(dirty: boolean): { dialog: ReactNode; allow: () =>
       allowed.current = true;
     },
     dialog: (
-      <ConfirmDialog open={blocker.state === "blocked"} title="Leave without saving?" confirmLabel="Discard changes" cancelLabel="Keep editing" onClose={() => blocker.reset?.()} onConfirm={() => blocker.proceed?.()}>
-        Your changes to this task haven't been saved.
+      <ConfirmDialog open={blocker.state === "blocked"} title={tr("Leave without saving?")} confirmLabel={tr("Discard changes")} cancelLabel={tr("Keep editing")} onClose={() => blocker.reset?.()} onConfirm={() => blocker.proceed?.()}>
+        {tr("Your changes to this task haven't been saved.")}
       </ConfirmDialog>
     ),
   };

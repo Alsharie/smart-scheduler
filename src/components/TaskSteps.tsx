@@ -7,6 +7,7 @@ import { StepEditor } from "./ActionEditor";
 import { RecordButton } from "./RecordButton";
 import { StepPipeline } from "./StepPipeline";
 import { Button, Panel } from "./ui";
+import { tr } from "../lib/i18n";
 
 /** A task's steps, the ones for when it fails, and the editor for the selected one. */
 export function TaskSteps({
@@ -39,22 +40,22 @@ export function TaskSteps({
         </div>
         <StepPipeline steps={task.steps} onChange={(steps) => onChange({ steps })} selectedId={selected} onSelect={setSelected} triggers={task.triggers} tasks={tasks} />
 
-        <section className="mt-8 border-t border-line pt-5" aria-label="If it fails">
+        <section className="mt-8 border-t border-line pt-5" aria-label={tr("If it fails")}>
           <div className="mb-2 flex items-center gap-2.5">
             <LifeBuoy className="size-[18px] text-ink-3" strokeWidth={1.8} />
             <div>
-              <h3 className="text-[14px]">If it fails</h3>
-              <p className="text-[12.5px] text-ink-2">Steps to run when this task fails, for example to send you a message.</p>
+              <h3 className="text-[14px]">{tr("If it fails")}</h3>
+              <p className="text-[12.5px] text-ink-2">{tr("Steps to run when this task fails, for example to send you a message.")}</p>
             </div>
           </div>
           {onFailure.length || showFailure ? (
             <>
               <StepPipeline steps={onFailure} onChange={(steps) => onChange({ onFailure: steps })} selectedId={selected} onSelect={setSelected} tasks={tasks} />
-              <p className="mt-2 text-[12px] text-ink-3">Use {"{{error}}"} for the reason it failed. They don't run when you stop the task yourself.</p>
+              <p className="mt-2 text-[12px] text-ink-3">{tr("Use {{error}} for the reason it failed. They don't run when you stop the task yourself.")}</p>
             </>
           ) : (
             <Button size="sm" onClick={() => setShowFailure(true)}>
-              Add steps for this
+              {tr("Add steps for this")}
             </Button>
           )}
         </section>
@@ -67,8 +68,8 @@ export function TaskSteps({
           </>
         ) : (
           <div className="py-8 text-center text-[13px] text-ink-2">
-            <p>{task.steps.length ? "Select a step to edit it." : "Add a step to say what this task does."}</p>
-            {task.steps.length > 0 && <p className="mt-2 text-ink-3">Drag the handle to reorder. Hover between steps to insert one.</p>}
+            <p>{task.steps.length ? tr("Select a step to edit it.") : tr("Add a step to say what this task does.")}</p>
+            {task.steps.length > 0 && <p className="mt-2 text-ink-3">{tr("Drag the handle to reorder. Hover between steps to insert one.")}</p>}
           </div>
         )}
       </Panel>

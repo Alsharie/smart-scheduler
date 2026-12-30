@@ -1,3 +1,4 @@
+import { groupLabel, tr } from "../lib/i18n";
 import clsx from "clsx";
 import { CalendarPlus, Play, Search } from "lucide-react";
 import { useState } from "react";
@@ -13,31 +14,31 @@ import { PERMISSION_LABEL, SYSTEM_GROUPS, SYSTEM_OPS, describeSystemOp, systemPe
 import type { SystemOp, SystemOpKind } from "../lib/types";
 
 const RISK_NOTE: Partial<Record<string, string>> = {
-  disruptive: "Interrupts work",
-  destructive: "Deletes data",
+  disruptive: tr("Interrupts work"),
+  destructive: tr("Deletes data"),
 };
 
 /** Verb for the confirm button, so it says exactly what happens. */
 function runLabel(op: SystemOp): string {
   switch (op.kind) {
     case "shutdown":
-      return `Shut down in ${op.delaySecs} s`;
+      return tr("Shut down in {0} s", op.delaySecs);
     case "restart":
-      return `Restart in ${op.delaySecs} s`;
+      return tr("Restart in {0} s", op.delaySecs);
     case "sleep":
-      return "Sleep now";
+      return tr("Sleep now");
     case "hibernate":
-      return "Hibernate now";
+      return tr("Hibernate now");
     case "signOut":
-      return "Sign out now";
+      return tr("Sign out now");
     case "lockScreen":
-      return "Lock now";
+      return tr("Lock now");
     case "emptyRecycleBin":
-      return "Empty the Recycle Bin";
+      return tr("Empty the Recycle Bin");
     case "clearTempFiles":
-      return "Clear temporary files";
+      return tr("Clear temporary files");
     default:
-      return "Run now";
+      return tr("Run now");
   }
 }
 
@@ -55,7 +56,7 @@ export function ActionLibrary() {
     try {
       const runId = await api.runQuickAction({ type: "system", op });
       setPending(null);
-      toast.success(`Started: ${describeSystemOp(op)}`, runId ? { action: { label: "View log", onClick: () => setOpenRun(runId) } } : undefined);
+      toast.success(tr("Started: {0}", describeSystemOp(op)), runId ? { action: { label: tr("View log"), onClick: () => setOpenRun(runId) } } : undefined);
     } catch (e) {
       toast.error(errorText(e));
     } finally {
@@ -87,25 +88,25 @@ export function ActionLibrary() {
   return (
     <Page>
       <PageHeader
-        title="Action library"
-        description="Ready-made actions that need no commands or scripts. Run one now, schedule it, or add it as a step in any workflow."
+        title={tr("Action library")}
+        description={tr("Ready-made actions that need no commands or scripts. Run one now, schedule it, or add it as a step in any workflow.")}
         actions={
           <div className="relative w-72">
-            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-3" />
-            <input className="field-input pl-9" placeholder="Search actions" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <Search className="pointer-events-none absolute top-1/2 start-3 size-4 -translate-y-1/2 text-ink-3" />
+            <input className="field-input ps-9" placeholder={tr("Search actions")} value={query} onChange={(e) => setQuery(e.target.value)} />
           </div>
         }
       />
       <div className="space-y-8 px-8">
         {groups.map(({ group, kinds }) => (
           <section key={group}>
-            <h2 className="mb-3 text-[16px]">{group}</h2>
+            <h2 className="mb-3 text-[16px]">{groupLabel(group)}</h2>
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2 2xl:grid-cols-3">
               {kinds.map((k) => {
                 const m = SYSTEM_OPS[k];
                 const off = blocked(k);
                 return (
-                  <article key={k} className="flex items-center gap-3 rounded-[10px] border border-line bg-panel py-3 pr-2 pl-3 transition-colors hover:border-line-strong">
+                  <article key={k} className="flex items-center gap-3 rounded-[10px] border border-line bg-panel py-3 pe-2 ps-3 transition-colors hover:border-line-strong">
                     <div
                       title={RISK_NOTE[m.risk]}
                       className={clsx(
@@ -117,14 +118,14 @@ export function ActionLibrary() {
                     </div>
                     <div className="min-w-0 flex-1">
                       <h3 className="truncate font-sans text-[13.5px] font-semibold">{m.label}</h3>
-                      <p className={clsx("truncate text-[12.5px]", off ? "text-bad" : "text-ink-2")} title={off ? `Turned off in Settings: ${off}` : m.hint}>
-                        {off ? `Off in Settings: ${off}` : m.hint}
+                      <p className={clsx("truncate text-[12.5px]", off ? "text-bad" : "text-ink-2")} title={off ? tr("Turned off in Settings: {0}", off) : m.hint}>
+                        {off ? tr("Off in Settings: {0}", off) : m.hint}
                       </p>
                     </div>
                     <Button size="sm" icon={<Play className="size-3.5" />} disabled={!!off} onClick={() => start(k)}>
-                      Run
+                      {tr("Run")}
                     </Button>
-                    <IconButton label={`Schedule “${m.label}”`} onClick={() => navigate(`/create?system=${k}`)}>
+                    <IconButton label={tr("Schedule “{0}”", m.label)} onClick={() => navigate(`/create?system=${k}`)}>
                       <CalendarPlus className="size-4" />
                     </IconButton>
                   </article>
@@ -133,7 +134,7 @@ export function ActionLibrary() {
             </div>
           </section>
         ))}
-        {groups.length === 0 && <p className="py-10 text-center text-[13px] text-ink-2">No action matches “{query}”.</p>}
+        {groups.length === 0 && <p className="py-10 text-center text-[13px] text-ink-2">{tr("No action matches “{0}”.", query)}</p>}
       </div>
 
       <Modal
@@ -145,7 +146,7 @@ export function ActionLibrary() {
           pending && (
             <>
               <Button variant="ghost" onClick={() => setPending(null)}>
-                Cancel
+                {tr("Cancel")}
               </Button>
               <Button
                 variant={pendingMeta?.risk === "destructive" || pendingMeta?.risk === "disruptive" ? "danger-solid" : "primary"}

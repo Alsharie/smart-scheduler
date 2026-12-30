@@ -21,6 +21,7 @@ import { queryClient, useEngineEvents, useSettings, useTasks } from "../lib/quer
 import { SYSTEM_OPS } from "../lib/systemActions";
 import type { Action, Settings, SystemOpKind, Task } from "../lib/types";
 import { useTheme } from "../App";
+import { groupLabel, tr } from "../lib/i18n";
 
 interface Item {
   id: string;
@@ -43,7 +44,7 @@ const QUICK_OPS: SystemOpKind[] = (Object.keys(SYSTEM_OPS) as SystemOpKind[]).fi
 function runAction(action: Action, label: string) {
   return async () => {
     await api.runQuickAction(action);
-    return `Started: ${label}`;
+    return tr("Started: {0}", label);
   };
 }
 
@@ -57,10 +58,10 @@ function buildItems(tasks: Task[], settings: Settings | undefined, query: string
       group: "Tasks",
       title: t.name,
       subtitle: needsReview
-        ? "Needs your approval first: opens the editor"
+        ? tr("Needs your approval first: opens the editor")
         : t.triggers.length
-          ? `${t.enabled ? "" : "Off · "}${describeTrigger(t.triggers[0])}${t.triggers.length > 1 ? ` (+${t.triggers.length - 1})` : ""}`
-          : "Runs when you start it",
+          ? `${t.enabled ? "" : tr("Off · ")}${describeTrigger(t.triggers[0])}${t.triggers.length > 1 ? ` (+${t.triggers.length - 1})` : ""}`
+          : tr("Runs when you start it"),
       icon: needsReview ? ShieldAlert : Workflow,
       keywords: t.description,
       tone: needsReview ? "warn" : undefined,
@@ -70,7 +71,7 @@ function buildItems(tasks: Task[], settings: Settings | undefined, query: string
           return null;
         }
         await api.runTaskNow(t.id);
-        return `Started “${t.name}”`;
+        return tr("Started “{0}”", t.name);
       },
     });
   }
@@ -82,7 +83,7 @@ function buildItems(tasks: Task[], settings: Settings | undefined, query: string
     items.push({
       id: "volume",
       group: "Prebuilt actions",
-      title: `Set volume to ${percent}%`,
+      title: tr("Set volume to {0}%", percent),
       subtitle: "Sound & media",
       icon: Volume1,
       keywords: query,
@@ -107,8 +108,8 @@ function buildItems(tasks: Task[], settings: Settings | undefined, query: string
     items.push({
       id: `theme:${dark}`,
       group: "Prebuilt actions",
-      title: dark ? "Dark mode" : "Light mode",
-      subtitle: "Switch Windows and app theme",
+      title: dark ? tr("Dark mode") : tr("Light mode"),
+      subtitle: tr("Switch Windows and app theme"),
       icon: SYSTEM_OPS.setTheme.icon,
       keywords: "theme display",
       run: runAction({ type: "system", op: { kind: "setTheme", dark } }, dark ? "dark mode" : "light mode"),
@@ -120,8 +121,8 @@ function buildItems(tasks: Task[], settings: Settings | undefined, query: string
     {
       id: "app:open",
       group: "Smart Scheduler",
-      title: "Open Smart Scheduler",
-      subtitle: "Dashboard",
+      title: tr("Open Smart Scheduler"),
+      subtitle: tr("Dashboard"),
       icon: LayoutDashboard,
       keywords: "dashboard window show",
       run: async () => (await api.openMain("/"), null),
@@ -129,8 +130,8 @@ function buildItems(tasks: Task[], settings: Settings | undefined, query: string
     {
       id: "app:new",
       group: "Smart Scheduler",
-      title: "New automation",
-      subtitle: "Create a task",
+      title: tr("New automation"),
+      subtitle: tr("Create a task"),
       icon: Plus,
       keywords: "create task add",
       run: async () => (await api.openMain("/create"), null),
@@ -138,8 +139,8 @@ function buildItems(tasks: Task[], settings: Settings | undefined, query: string
     {
       id: "app:history",
       group: "Smart Scheduler",
-      title: "Execution history",
-      subtitle: "Recent runs and logs",
+      title: tr("Execution history"),
+      subtitle: tr("Recent runs and logs"),
       icon: HistoryIcon,
       keywords: "logs runs",
       run: async () => (await api.openMain("/history"), null),
@@ -147,25 +148,25 @@ function buildItems(tasks: Task[], settings: Settings | undefined, query: string
     {
       id: "app:pause",
       group: "Smart Scheduler",
-      title: paused ? "Resume automations" : "Pause all automations",
-      subtitle: paused ? "Automations are paused" : "Nothing runs until you resume",
+      title: paused ? tr("Resume automations") : tr("Pause all automations"),
+      subtitle: paused ? tr("Automations are paused") : tr("Nothing runs until you resume"),
       icon: paused ? Play : Pause,
       run: async () => {
         await api.setPaused(!paused);
-        return paused ? "Automations resumed" : "All automations paused";
+        return paused ? tr("Automations resumed") : tr("All automations paused");
       },
     },
     {
       id: "app:stop",
       group: "Smart Scheduler",
-      title: "Emergency stop",
-      subtitle: "Cancel everything that's running and pause all schedules",
+      title: tr("Emergency stop"),
+      subtitle: tr("Cancel everything that's running and pause all schedules"),
       icon: OctagonX,
       confirm: true,
       tone: "warn",
       run: async () => {
         const n = await api.emergencyStop();
-        return `Stopped ${n} running automation(s)`;
+        return tr("Stopped {0} running automation(s)", n);
       },
     },
   );
@@ -288,8 +289,8 @@ export function LauncherWindow() {
           autoFocus
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Run a task or action…"
-          aria-label="Search tasks and actions"
+          placeholder={tr("Run a task or action…")}
+          aria-label={tr("Search tasks and actions")}
           role="combobox"
           aria-expanded
           aria-controls="launcher-results"
@@ -298,7 +299,7 @@ export function LauncherWindow() {
         />
       </div>
       <div ref={list} id="launcher-results" role="listbox" className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
-        {results.length === 0 && <p className="px-3 py-8 text-center text-[13.5px] text-ink-2">Nothing matches “{query}”.</p>}
+        {results.length === 0 && <p className="px-3 py-8 text-center text-[13.5px] text-ink-2">{tr("Nothing matches “{0}”.", query)}</p>}
         {results.map((item, i) => {
           const header = item.group !== lastGroup ? item.group : null;
           lastGroup = item.group;
@@ -306,7 +307,7 @@ export function LauncherWindow() {
           const isConfirming = confirming === item.id;
           return (
             <div key={item.id}>
-              {header && <div className="px-3 pt-2 pb-1 text-[11.5px] font-semibold tracking-wide text-ink-3 uppercase">{header}</div>}
+              {header && <div className="px-3 pt-2 pb-1 text-[11.5px] font-semibold tracking-wide text-ink-3 uppercase">{groupLabel(header)}</div>}
               <div
                 id={`launcher-${i}`}
                 data-index={i}
@@ -320,13 +321,13 @@ export function LauncherWindow() {
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-[14px] font-medium">{item.title}</div>
                   <div className={clsx("truncate text-[12.5px]", isConfirming ? "font-medium text-signal-text" : "text-ink-2")}>
-                    {isConfirming ? "Press Enter again to confirm, Esc to cancel" : item.subtitle}
+                    {isConfirming ? tr("Press Enter again to confirm, Esc to cancel") : item.subtitle}
                   </div>
                 </div>
                 {isActive && (
                   <span className="flex shrink-0 items-center gap-1 text-[12px] text-ink-3">
                     <CirclePlay className="size-3.5" />
-                    {item.id.startsWith("app:") && !["app:pause", "app:stop"].includes(item.id) ? "Open" : "Run"}
+                    {item.id.startsWith("app:") && !["app:pause", "app:stop"].includes(item.id) ? tr("Open") : tr("Run")}
                   </span>
                 )}
               </div>
@@ -335,8 +336,8 @@ export function LauncherWindow() {
         })}
       </div>
       <div className={clsx("flex items-center justify-between border-t border-line px-4 py-2 text-[12px]", status?.bad ? "text-bad" : "text-ink-3")}>
-        <span className="truncate">{status ? status.text : "↑ ↓ to move · Enter to run · Esc to close"}</span>
-        {!status && <span>Type “volume 40” to set the volume</span>}
+        <span className="truncate">{status ? status.text : tr("↑ ↓ to move · Enter to run · Esc to close")}</span>
+        {!status && <span>{tr("Type “volume 40” to set the volume")}</span>}
       </div>
     </div>
   );

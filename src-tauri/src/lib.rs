@@ -378,11 +378,15 @@ pub fn run() {
                     api.prevent_close();
                     let _ = window.hide();
                     if !state.hinted_tray.swap(true, Ordering::SeqCst) {
+                        let s = state.engine.settings();
                         let _ = app
                             .notification()
                             .builder()
-                            .title("Smart Scheduler is still running")
-                            .body("Automations keep running in the background. Use the tray icon to open or quit.")
+                            .title(s.pick("Smart Scheduler is still running", "ما زال Smart Scheduler يعمل"))
+                            .body(s.pick(
+                                "Automations keep running in the background. Use the tray icon to open or quit.",
+                                "تستمر المهام في العمل في الخلفية. استخدم أيقونة شريط المهام للفتح أو الإنهاء.",
+                            ))
                             .show();
                     }
                 } else {

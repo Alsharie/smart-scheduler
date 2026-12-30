@@ -1,3 +1,4 @@
+import { locale, tr } from "../lib/i18n";
 import { useQuery } from "@tanstack/react-query";
 import clsx from "clsx";
 import { useEffect, useMemo, useState } from "react";
@@ -58,7 +59,7 @@ export function DayTrack({ tasks, runs }: { tasks: Task[]; runs: Run[] }) {
         const task = tasks.find((t) => t.id === id);
         const future = (upcoming?.get(id) ?? []).filter((t) => t > now && t < bounds.end);
         const past = ranRows.get(id) ?? [];
-        const name = task?.name ?? past[0]?.taskName ?? "Deleted task";
+        const name = task?.name ?? past[0]?.taskName ?? tr("Deleted task");
         return { id, name, task, future, past, sort: future[0] ?? Infinity };
       })
       .filter((r) => r.future.length || r.past.length);
@@ -72,16 +73,16 @@ export function DayTrack({ tasks, runs }: { tasks: Task[]; runs: Run[] }) {
   return (
     <div className="relative">
       {/* Hour ruler */}
-      <div className="relative ml-[180px] h-7">
+      <div className="relative ms-[180px] h-7">
         {HOURS.filter((h) => Math.abs((h / 24) * 100 - nowPct) > 5).map((h) => (
           <span
             key={h}
             className={clsx(
-              "num absolute bottom-1 -translate-x-1/2 font-display text-[12px] font-medium text-ink-3",
-              h === 0 && "translate-x-0",
-              h === 24 && "-translate-x-full",
+              "num absolute bottom-1 -translate-x-1/2 rtl:translate-x-1/2 font-display text-[12px] font-medium text-ink-3",
+              h === 0 && "translate-x-0 rtl:translate-x-0",
+              h === 24 && "-translate-x-full rtl:translate-x-full",
             )}
-            style={{ left: `${(h / 24) * 100}%` }}
+            style={{ insetInlineStart: `${(h / 24) * 100}%` }}
           >
             {String(h % 24).padStart(2, "0")}:00
           </span>
@@ -90,25 +91,25 @@ export function DayTrack({ tasks, runs }: { tasks: Task[]; runs: Run[] }) {
 
       <div className="relative">
         {/* Grid lines */}
-        <div className="pointer-events-none absolute inset-y-0 right-0 left-[180px]">
+        <div className="pointer-events-none absolute inset-y-0 end-0 start-[180px]">
           {HOURS.map((h) => (
-            <div key={h} className="absolute inset-y-0 w-px bg-line" style={{ left: `${(h / 24) * 100}%` }} />
+            <div key={h} className="absolute inset-y-0 w-px bg-line" style={{ insetInlineStart: `${(h / 24) * 100}%` }} />
           ))}
-          <div className="absolute inset-y-0 left-0 bg-sunken/70" style={{ width: `${nowPct}%` }} />
-          <div className="absolute -top-1.5 -bottom-1 w-0.5 rounded bg-signal" style={{ left: `${nowPct}%` }}>
+          <div className="absolute inset-y-0 start-0 bg-sunken/70" style={{ width: `${nowPct}%` }} />
+          <div className="absolute -top-1.5 -bottom-1 w-0.5 rounded bg-signal" style={{ insetInlineStart: `${nowPct}%` }}>
             <span className="num absolute -top-6 left-1/2 -translate-x-1/2 rounded bg-signal px-1.5 py-px font-display text-[11.5px] font-semibold whitespace-nowrap text-signal-ink">
-              {new Date(now).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}
+              {new Date(now).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}
             </span>
           </div>
         </div>
 
         {shown.length === 0 && (
-          <div className="relative ml-[180px] py-8 text-center text-[13px] text-ink-2">Nothing has run or is scheduled for the rest of today.</div>
+          <div className="relative ms-[180px] py-8 text-center text-[13px] text-ink-2">{tr("Nothing has run or is scheduled for the rest of today.")}</div>
         )}
 
         {shown.map((row) => (
           <div key={row.id} className="relative flex h-11 items-center border-b border-line/70 last:border-b-0">
-            <div className="w-[180px] shrink-0 truncate pr-4 text-[13px] font-medium">
+            <div className="w-[180px] shrink-0 truncate pe-4 text-[13px] font-medium">
               {row.task ? (
                 <Link to={`/tasks/${row.id}/edit`} className="hover:text-signal-text">
                   {row.name}
@@ -122,16 +123,16 @@ export function DayTrack({ tasks, runs }: { tasks: Task[]; runs: Run[] }) {
                 <span
                   key={r.id}
                   title={`${formatClock(r.startedAt)} · ${statusLabel(r.status)}`}
-                  className={clsx("absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-panel", statusDot(r.status))}
-                  style={{ left: `${pct(new Date(r.startedAt).getTime(), bounds)}%` }}
+                  className={clsx("absolute top-1/2 size-2.5 -translate-x-1/2 rtl:translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-panel", statusDot(r.status))}
+                  style={{ insetInlineStart: `${pct(new Date(r.startedAt).getTime(), bounds)}%` }}
                 />
               ))}
               {row.future.slice(0, 40).map((t) => (
                 <span
                   key={t}
-                  title={`Scheduled ${formatClock(new Date(t).toISOString())}`}
-                  className="absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-ink-2 bg-panel"
-                  style={{ left: `${pct(t, bounds)}%` }}
+                  title={tr("Scheduled {0}", formatClock(new Date(t).toISOString()))}
+                  className="absolute top-1/2 size-2.5 -translate-x-1/2 rtl:translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-ink-2 bg-panel"
+                  style={{ insetInlineStart: `${pct(t, bounds)}%` }}
                 />
               ))}
             </div>
@@ -139,15 +140,15 @@ export function DayTrack({ tasks, runs }: { tasks: Task[]; runs: Run[] }) {
         ))}
       </div>
       {rows.length > MAX_ROWS && (
-        <p className="mt-2 ml-[180px] text-[12px] text-ink-3">
-          {rows.length - MAX_ROWS} more automation(s) today — see <Link to="/tasks" className="underline">Scheduled tasks</Link>.
+        <p className="mt-2 ms-[180px] text-[12px] text-ink-3">
+          {tr("{0} more automation(s) today — see", rows.length - MAX_ROWS)}{" "}<Link to="/tasks" className="underline">{tr("Scheduled tasks")}</Link>.
         </p>
       )}
-      <div className="mt-4 ml-[180px] flex flex-wrap gap-4 text-[12px] text-ink-2">
-        <Legend cls="bg-ok" label="Succeeded" />
-        <Legend cls="bg-bad" label="Failed" />
-        <Legend cls="bg-run" label="Running" />
-        <Legend cls="border-2 border-ink-2 bg-panel" label="Scheduled" />
+      <div className="mt-4 ms-[180px] flex flex-wrap gap-4 text-[12px] text-ink-2">
+        <Legend cls="bg-ok" label={tr("Succeeded")} />
+        <Legend cls="bg-bad" label={tr("Failed")} />
+        <Legend cls="bg-run" label={tr("Running")} />
+        <Legend cls="border-2 border-ink-2 bg-panel" label={tr("Scheduled")} />
       </div>
     </div>
   );

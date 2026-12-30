@@ -5,7 +5,7 @@
  * the UI can be reviewed without touching real scheduler data.
  */
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import type { DeletedTask, ImportReport, Recording, Run, RunLog, Settings, Task } from "../lib/types";
+import type { DeletedTask, ImportReport, Language, Recording, Run, RunLog, Settings, Task } from "../lib/types";
 
 const now = Date.now();
 const iso = (offsetMin: number) => new Date(now + offsetMin * 60_000).toISOString();
@@ -292,7 +292,8 @@ const samplePick = {
   windowY: 14,
 };
 
-export function installMockBackend(label = "main") {
+export function installMockBackend(label = "main", language: Language = "en") {
+  settings = { ...settings, language };
   mockWindows(label);
   mockIPC((cmd, args) => {
     const a = (args ?? {}) as Record<string, unknown>;
@@ -312,7 +313,7 @@ export function installMockBackend(label = "main") {
         return patch(a.id, () => ({ enabled: Boolean(a.enabled) }));
       case "set_task_tag":
         return patch(a.id, (t) => ({ tags: [...(t.tags ?? []).filter((x) => x !== a.tag), ...(a.on ? [a.tag as string] : [])] })) && null;
-      case "run_task":
+      case "run_task_now":
         patch(a.id, () => ({ lastRunAt: new Date().toISOString(), lastStatus: "success" }));
         return 42;
       case "delete_task": {

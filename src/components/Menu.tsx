@@ -1,6 +1,7 @@
 import clsx from "clsx";
 import { MoreHorizontal } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { tr } from "../lib/i18n";
 
 export interface MenuItem {
   label: string;
@@ -10,7 +11,7 @@ export interface MenuItem {
   disabled?: boolean;
 }
 
-export function Menu({ items, label = "More actions" }: { items: (MenuItem | false | null | undefined)[]; label?: string }) {
+export function Menu({ items, label = tr("More actions") }: { items: (MenuItem | false | null | undefined)[]; label?: string }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -40,7 +41,7 @@ export function Menu({ items, label = "More actions" }: { items: (MenuItem | fal
         <MoreHorizontal className="size-4" />
       </button>
       {open && (
-        <div role="menu" className="absolute right-0 z-30 mt-1 min-w-[200px] rounded-lg border border-line bg-panel p-1 shadow-pop">
+        <div role="menu" className="absolute end-0 z-30 mt-1 min-w-[200px] rounded-lg border border-line bg-panel p-1 shadow-pop">
           {items.filter(Boolean).map((it) => {
             const item = it as MenuItem;
             return (
@@ -54,7 +55,7 @@ export function Menu({ items, label = "More actions" }: { items: (MenuItem | fal
                   item.onSelect();
                 }}
                 className={clsx(
-                  "flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[13px] disabled:opacity-40",
+                  "flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-start text-[13px] disabled:opacity-40",
                   item.tone === "danger" ? "text-bad hover:bg-bad-soft" : "text-ink hover:bg-sunken",
                 )}
               >
