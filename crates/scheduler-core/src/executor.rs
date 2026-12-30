@@ -1052,6 +1052,17 @@ impl Exec<'_> {
         })
     }
 
+    /// The task's "If it fails" steps. Their own failures are logged but change nothing.
+    pub async fn run_failure_steps(&mut self, steps: &[Step], prefix: &str, error: &str) {
+        self.log(LogLevel::Info, None, None, "The task failed, so its \"If it fails\" steps run now", None, None);
+        let before = self.ctx.error.replace(error.to_string());
+        let prefix = format!("{prefix}If it fails › ");
+        let outer = std::mem::replace(&mut self.list_prefix, prefix.clone());
+        self.run_steps(steps, &prefix).await;
+        self.list_prefix = outer;
+        self.ctx.error = before;
+    }
+
     async fn run_nested(&mut self, task_id: &str) -> ActionResult {
         if self.stack.iter().any(|id| id == task_id) {
             return Err(anyhow!("Workflow loop detected: this task is already running in the chain").into());
@@ -1072,6 +1083,9 @@ impl Exec<'_> {
         self.stack.push(task.id.clone());
         let prefix = format!("{} › ", task.name);
         let outcome = self.run_steps(&task.steps, &prefix).await;
+        if let (Some(e), false) = (&outcome.fatal, task.on_failure.is_empty()) {
+            self.run_failure_steps(&task.on_failure, &prefix, e).await;
+        }
         self.stack.pop();
         if outcome.cancelled {
             return Err(ActionFailure::cancelled());

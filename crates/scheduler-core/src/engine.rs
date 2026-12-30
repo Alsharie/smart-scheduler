@@ -21,6 +21,7 @@ use tokio_util::sync::CancellationToken;
 use crate::db::Db;
 use crate::host::{Change, Host};
 use crate::model::*;
+use crate::schedule::{Blocked, Calendar};
 use crate::vars::RunContext;
 
 /// Task ids of one-off runs started from the Action library.
@@ -66,6 +67,28 @@ pub struct Inner {
 }
 
 impl Inner {
+    /// The days on which this task doesn't run on its own.
+    fn calendar(&self, task: &Task) -> Calendar {
+        Calendar::of(&task.options, &self.settings())
+    }
+
+    fn next_run(&self, task: &Task, after: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        self.calendar(task).next_run(&task.triggers, after)
+    }
+
+    /// Whether an automatic run has to be skipped today; says so in the activity list.
+    fn is_off_today(&self, task: &Task) -> bool {
+        match self.calendar(task).blocks_today() {
+            None => false,
+            Some(Blocked::Ended) => true,
+            Some(Blocked::DayOff(name)) => {
+                let why = if name.trim().is_empty() { "today is a day off".into() } else { format!("day off: {name}") };
+                self.event(LogLevel::Info, &format!("Skipped \"{}\" ({why})", task.name), Some(&task.id));
+                true
+            }
+        }
+    }
+
     pub fn settings(&self) -> Settings {
         self.settings.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
@@ -94,6 +117,9 @@ impl Inner {
     }
 }
 
+/// A copy of the tasks and settings as they were before the last restore.
+pub const BEFORE_RESTORE: &str = "before-last-restore.json";
+
 /// Why an unreadable task (see `Task::load_error`) can't be used.
 pub const UNREADABLE: &str = "This task was saved in a format this version of Smart Scheduler can't read. It is kept unchanged and won't run. Update Smart Scheduler, or delete the task.";
 
@@ -107,6 +133,32 @@ pub struct BackupFile {
     #[serde(default)]
     pub settings: Option<Settings>,
     pub tasks: Vec<Task>,
+    /// Entries of the file that this version can't read.
+    #[serde(skip)]
+    pub unreadable: Vec<SkippedTask>,
+}
+
+impl BackupFile {
+    /// Read a file task by task, so one bad entry doesn't make the rest unusable.
+    pub fn parse(text: &str) -> Result<Self> {
+        let mut json: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))
+            .map_err(|e| anyhow!("This file is not a valid Smart Scheduler file: {e}"))?;
+        let entries = match json.get_mut("tasks").map(serde_json::Value::take) {
+            Some(serde_json::Value::Array(a)) => a,
+            _ => bail!("This file is not a valid Smart Scheduler file: it has no tasks"),
+        };
+        json["tasks"] = serde_json::json!([]);
+        let mut file: Self =
+            serde_json::from_value(json).map_err(|e| anyhow!("This file is not a valid Smart Scheduler file: {e}"))?;
+        for (i, entry) in entries.into_iter().enumerate() {
+            let name = entry["name"].as_str().map_or_else(|| format!("Task {}", i + 1), str::to_string);
+            match serde_json::from_value(entry) {
+                Ok(t) => file.tasks.push(t),
+                Err(e) => file.unreadable.push(SkippedTask { name, reason: format!("Can't be read: {e}") }),
+            }
+        }
+        Ok(file)
+    }
 }
 
 #[derive(Clone)]
@@ -208,7 +260,7 @@ impl Engine {
                     {
                         match task.next_run_at {
                             None => {
-                                if let Some(next) = crate::schedule::next_run(&task.triggers, now) {
+                                if let Some(next) = self.inner.next_run(&task, now) {
                                     let _ = self.inner.db.set_next_run(&task.id, Some(next));
                                     next_wake = next_wake.min(next);
                                     self.inner.host.changed(Change::Tasks);
@@ -216,7 +268,7 @@ impl Engine {
                             }
                             Some(due) if due <= now => {
                                 // Advance first so the same tick can never fire twice.
-                                let next = crate::schedule::next_run(&task.triggers, now);
+                                let next = self.inner.next_run(&task, now);
                                 let _ = self.inner.db.set_next_run(&task.id, next);
                                 if let Some(n) = next {
                                     next_wake = next_wake.min(n);
@@ -234,6 +286,8 @@ impl Engine {
                                         ),
                                         Some(&task.id),
                                     );
+                                } else if late > MISSED_GRACE_SECS && self.inner.is_off_today(&task) {
+                                    // Catching up on a day off would defeat its purpose.
                                 } else {
                                     let source = if late > MISSED_GRACE_SECS { "missed" } else { "schedule" };
                                     let ctx = RunContext { source: source.into(), ..Default::default() };
@@ -289,6 +343,9 @@ impl Engine {
                             &format!("Skipped \"{}\" ({source}) — automations are paused", task.name),
                             Some(&task.id),
                         );
+                        return;
+                    }
+                    if e.inner.is_off_today(&task) {
                         return;
                     }
                     let ctx = RunContext { source: source.into(), ..Default::default() };
@@ -378,19 +435,14 @@ impl Engine {
         Ok(Some(run_id))
     }
 
-    async fn execute_run(&self, task: Task, run_id: i64, cancel: CancellationToken, ctx: RunContext) {
-        let inner = &self.inner;
-        let source = ctx.source.clone();
-        let _ = inner.db.add_log(run_id, LogLevel::Info, None, None, &format!("Run started ({source})"), None, None);
-
-        let timeout_secs = task.options.timeout_secs;
+    /// Cancel `cancel` after `secs` (0 = never). The flag tells a timeout from other reasons.
+    fn watch_time_limit(&self, secs: u32, cancel: &CancellationToken) -> Arc<std::sync::atomic::AtomicBool> {
         let timed_out = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        if timeout_secs > 0 {
-            let c = cancel.clone();
-            let flag = timed_out.clone();
+        if secs > 0 {
+            let (c, flag) = (cancel.clone(), timed_out.clone());
             self.rt.spawn(async move {
                 tokio::select! {
-                    _ = tokio::time::sleep(Duration::from_secs(timeout_secs as u64)) => {
+                    _ = tokio::time::sleep(Duration::from_secs(secs as u64)) => {
                         flag.store(true, Ordering::SeqCst);
                         c.cancel();
                     }
@@ -398,6 +450,16 @@ impl Engine {
                 }
             });
         }
+        timed_out
+    }
+
+    async fn execute_run(&self, task: Task, run_id: i64, cancel: CancellationToken, ctx: RunContext) {
+        let inner = &self.inner;
+        let source = ctx.source.clone();
+        let _ = inner.db.add_log(run_id, LogLevel::Info, None, None, &format!("Run started ({source})"), None, None);
+
+        let timeout_secs = task.options.timeout_secs;
+        let timed_out = self.watch_time_limit(timeout_secs, &cancel);
 
         let mut exec = crate::executor::Exec {
             inner,
@@ -424,6 +486,18 @@ impl Engine {
             (RunStatus::Success, None)
         };
 
+        if status == RunStatus::Failed && !task.on_failure.is_empty() && !inner.shutdown.is_cancelled() {
+            // A fresh token: the run's own may be used up by its time limit.
+            let cancel = inner.shutdown.child_token();
+            if let Some(h) = inner.running.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&run_id) {
+                h.cancel = cancel.clone();
+            }
+            exec.cancel = cancel.clone();
+            self.watch_time_limit(timeout_secs, &cancel);
+            exec.run_failure_steps(&task.on_failure, "", error.as_deref().unwrap_or_default()).await;
+            cancel.cancel();
+        }
+
         let summary = match status {
             RunStatus::Success => format!("Run finished successfully ({} step(s))", outcome.ok),
             _ => format!("Run ended: {}", error.clone().unwrap_or_else(|| status.as_str().into())),
@@ -447,6 +521,11 @@ impl Engine {
                     &format!("“{}” failed", task.name),
                     error.as_deref().unwrap_or("See execution history for details"),
                 );
+            }
+            RunStatus::Partial if s.notify_on_failure => {
+                inner
+                    .host
+                    .notify(&format!("“{}” finished with errors", task.name), error.as_deref().unwrap_or(&summary));
             }
             RunStatus::Success | RunStatus::Partial if s.notify_on_success => {
                 inner.host.notify(&format!("“{}” finished", task.name), &summary);
@@ -501,7 +580,7 @@ impl Engine {
 
     /// Fire a task from an event trigger (used by monitors).
     pub(crate) fn fire_event(&self, task: &Task, source: &str, ctx: RunContext) {
-        if self.inner.settings().paused {
+        if self.inner.settings().paused || self.inner.is_off_today(task) {
             return;
         }
         let _ = self.spawn_run(task.clone(), source, ctx);
@@ -557,7 +636,14 @@ impl Engine {
             bail!(UNREADABLE);
         }
         let now = Utc::now();
-        for step in task.steps.iter_mut() {
+        let mut tags: Vec<String> = Vec::new();
+        for tag in task.tags.iter().map(|t| t.trim()).filter(|t| !t.is_empty()) {
+            if !tags.iter().any(|t| t.to_lowercase() == tag.to_lowercase()) {
+                tags.push(tag.to_string());
+            }
+        }
+        task.tags = tags;
+        for step in task.steps.iter_mut().chain(task.on_failure.iter_mut()) {
             if step.id.is_empty() {
                 step.id = uuid::Uuid::new_v4().to_string();
             }
@@ -581,11 +667,11 @@ impl Engine {
             }
         }
         if approve {
-            task.approved_hash = Some(crate::safety::approval_hash(&task.steps));
+            task.approved_hash = Some(task.current_hash());
         }
         task.updated_at = Some(now);
         task.approved = task.is_approved();
-        task.next_run_at = if task.enabled { crate::schedule::next_run(&task.triggers, now) } else { None };
+        task.next_run_at = if task.enabled { self.inner.next_run(&task, now) } else { None };
         self.inner.db.upsert_task(&task)?;
         self.inner.event(
             LogLevel::Info,
@@ -615,12 +701,47 @@ impl Engine {
         Ok(())
     }
 
+    /// Bring back a deleted task as it was, including its approval.
+    pub fn undelete_task(&self, id: &str) -> Result<Task> {
+        if !self.inner.db.undelete_task(id)? {
+            bail!("This task was already restored or removed for good");
+        }
+        let task = self.inner.db.get_task(id)?.ok_or_else(|| anyhow!("Task not found"))?;
+        if task.enabled {
+            self.inner.db.set_next_run(id, self.inner.next_run(&task, Utc::now()))?;
+        }
+        self.inner.event(LogLevel::Info, &format!("Brought back \"{}\"", task.name), Some(id));
+        self.inner.task_changed();
+        Ok(task)
+    }
+
+    pub fn list_deleted(&self) -> Result<Vec<DeletedTask>> {
+        self.inner.db.list_deleted()
+    }
+
+    /// Remove a deleted task for good.
+    pub fn purge_task(&self, id: &str) -> Result<()> {
+        self.inner.db.purge_task(id)?;
+        self.inner.host.changed(Change::Tasks);
+        Ok(())
+    }
+
+    /// Add or remove one tag without touching anything else, so the approval stays.
+    pub fn set_tag(&self, id: &str, tag: &str, on: bool) -> Result<()> {
+        let mut task = self.inner.db.get_task(id)?.ok_or_else(|| anyhow!("Task not found"))?;
+        task.tags.retain(|t| !t.eq_ignore_ascii_case(tag.trim()));
+        if on {
+            task.tags.push(tag.trim().to_string());
+        }
+        self.save_task(task, false).map(|_| ())
+    }
+
     pub fn set_enabled(&self, id: &str, enabled: bool) -> Result<()> {
         let task = self.inner.db.get_task(id)?.ok_or_else(|| anyhow!("Task not found"))?;
         if enabled && task.load_error.is_some() {
             bail!(UNREADABLE);
         }
-        let next = if enabled { crate::schedule::next_run(&task.triggers, Utc::now()) } else { None };
+        let next = if enabled { self.inner.next_run(&task, Utc::now()) } else { None };
         self.inner.db.set_enabled(id, enabled, next)?;
         self.inner.event(
             LogLevel::Info,
@@ -640,7 +761,7 @@ impl Engine {
         task.id = String::new();
         task.name = format!("{} (copy)", task.name);
         task.enabled = false;
-        for s in task.steps.iter_mut() {
+        for s in task.steps.iter_mut().chain(task.on_failure.iter_mut()) {
             s.id = String::new();
         }
         // The user already approved these exact actions on the original.
@@ -670,19 +791,11 @@ impl Engine {
         let task = Task {
             id: format!("{QUICK_PREFIX}{}", uuid::Uuid::new_v4()),
             name: format!("Quick action: {label}"),
-            description: String::new(),
             enabled: true,
-            triggers: vec![],
             approved_hash: Some(crate::safety::approval_hash(&steps)),
             steps,
-            options: TaskOptions::default(),
-            created_at: None,
-            updated_at: None,
-            last_run_at: None,
-            last_status: None,
-            next_run_at: None,
             approved: true,
-            load_error: None,
+            ..Default::default()
         };
         let ctx = RunContext { source: "quick action".into(), ..Default::default() };
         self.spawn_run(task, "quick action", ctx)
@@ -811,16 +924,36 @@ impl Engine {
 
     pub fn save_settings(&self, mut s: Settings) -> Result<Settings> {
         // Pause state is changed only through set_paused / emergency_stop.
-        s.paused = self.inner.settings().paused;
+        let before = self.inner.settings();
+        s.paused = before.paused;
+        Self::tidy_settings(&mut s)?;
+        self.inner.db.save_settings(&s)?;
+        *self.inner.settings.write().unwrap_or_else(|e| e.into_inner()) = s.clone();
+        self.inner.host.changed(Change::Settings);
+        if s.days_off != before.days_off {
+            self.reschedule_after_days_off_changed()?;
+        }
+        Ok(s)
+    }
+
+    fn reschedule_after_days_off_changed(&self) -> Result<()> {
+        for task in self.inner.db.list_tasks()?.into_iter().filter(|t| t.enabled && t.options.skip_days_off) {
+            self.inner.db.set_next_run(&task.id, self.inner.next_run(&task, Utc::now()))?;
+        }
+        self.inner.task_changed();
+        Ok(())
+    }
+
+    fn tidy_settings(s: &mut Settings) -> Result<()> {
+        if s.days_off.iter().any(|d| d.to < d.from) {
+            bail!("A day off ends before it starts");
+        }
         s.permissions.approved_services.retain(|n| crate::safety::valid_service_name(n.trim()));
         for n in s.permissions.approved_services.iter_mut() {
             *n = n.trim().to_string();
         }
         s.permissions.approved_services.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
-        self.inner.db.save_settings(&s)?;
-        *self.inner.settings.write().unwrap_or_else(|e| e.into_inner()) = s.clone();
-        self.inner.host.changed(Change::Settings);
-        Ok(s)
+        Ok(())
     }
 
     pub fn clear_history(&self) -> Result<()> {
@@ -830,8 +963,44 @@ impl Engine {
         Ok(())
     }
 
-    pub fn preview(&self, triggers: &[Trigger], count: usize) -> Vec<DateTime<Utc>> {
-        crate::schedule::preview(triggers, count.min(20))
+    pub fn preview(&self, triggers: &[Trigger], options: &TaskOptions, count: usize) -> Vec<DateTime<Utc>> {
+        crate::schedule::preview(&Calendar::of(options, &self.inner.settings()), triggers, count.min(20))
+    }
+
+    /// Every run that matches the filter, as a table for Excel and similar programs.
+    pub fn history_csv(&self, filter: &RunFilter) -> Result<String> {
+        // Excel would run a cell that starts like a formula.
+        let cell = |s: &str| {
+            let guard = if s.starts_with(['=', '+', '-', '@', '\t', '\r']) { "'" } else { "" };
+            format!("\"{guard}{}\"", s.replace('"', "\"\""))
+        };
+        let local = |t: DateTime<Utc>| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S").to_string();
+        // The byte order mark makes Excel read it as UTF-8.
+        let mut out =
+            String::from("\u{feff}Run,Task,Started by,Started,Finished,Seconds,Result,Steps ok,Steps,Error\r\n");
+        let mut f = RunFilter { limit: Some(500), offset: Some(0), ..filter.clone() };
+        loop {
+            let (runs, _) = self.inner.db.list_runs(&f)?;
+            for r in &runs {
+                out.push_str(&format!(
+                    "{},{},{},{},{},{},{},{},{},{}\r\n",
+                    r.id,
+                    cell(&r.task_name),
+                    cell(&r.source),
+                    local(r.started_at),
+                    r.finished_at.map(local).unwrap_or_default(),
+                    r.duration_ms.map(|ms| format!("{:.1}", ms as f64 / 1000.0)).unwrap_or_default(),
+                    r.status.as_str(),
+                    r.steps_ok,
+                    r.steps_total,
+                    cell(r.error.as_deref().unwrap_or_default()),
+                ));
+            }
+            if runs.len() < 500 {
+                return Ok(out);
+            }
+            f.offset = f.offset.map(|o| o + 500);
+        }
     }
 
     // ---------------------------------------------------- import / backup
@@ -864,63 +1033,118 @@ impl Engine {
             exported_at: Utc::now(),
             settings: if include_settings { Some(self.inner.settings()) } else { None },
             tasks,
+            unreadable: Vec::new(),
         })
     }
 
     /// Import tasks as new, disabled and unapproved — the user reviews each one.
-    pub fn import(&self, file: BackupFile) -> Result<usize> {
+    pub fn import(&self, file: BackupFile) -> Result<ImportReport> {
         if file.app != "smart-scheduler" {
             bail!("This file is not a Smart Scheduler export");
         }
-        let mut n = 0;
+        let mut report = ImportReport { count: 0, skipped: file.unreadable };
         for mut t in file.tasks {
             t.id = String::new();
             t.enabled = false;
             t.approved_hash = None;
-            for s in t.steps.iter_mut() {
+            for s in t.steps.iter_mut().chain(t.on_failure.iter_mut()) {
                 s.id = String::new();
             }
-            if crate::safety::validate_task(&t).is_ok() {
-                self.save_task(t, false)?;
-                n += 1;
+            let name = t.name.clone();
+            match self.save_task(t, false) {
+                Ok(_) => report.count += 1,
+                Err(e) => report.skipped.push(SkippedTask { name, reason: format!("{e:#}") }),
             }
         }
-        self.inner.event(LogLevel::Info, &format!("Imported {n} task(s) — review and approve them to enable"), None);
-        Ok(n)
+        self.log_skipped("Import", &report.skipped);
+        self.inner.event(
+            LogLevel::Info,
+            &format!("Imported {} task(s) — review and approve them to enable", report.count),
+            None,
+        );
+        Ok(report)
     }
 
-    /// Replace all tasks (and settings, if present) with a backup's contents.
-    pub fn restore(&self, file: BackupFile) -> Result<usize> {
+    fn log_skipped(&self, what: &str, skipped: &[SkippedTask]) {
+        for t in skipped {
+            self.inner.event(LogLevel::Warning, &format!("{what} skipped \"{}\": {}", t.name, t.reason), None);
+        }
+    }
+
+    /// Replace all tasks (and settings, if present) with a backup's contents. Everything is
+    /// checked first and then changed in one go, so a problem leaves the current tasks alone.
+    pub fn restore(&self, file: BackupFile) -> Result<ImportReport> {
         if file.app != "smart-scheduler" {
             bail!("This file is not a Smart Scheduler backup");
         }
+        let current = self.inner.db.list_tasks()?;
+        let mut skipped = file.unreadable;
+        let mut ids = std::collections::HashSet::new();
         // Unreadable tasks can't be in any backup (export leaves them out), so keep them.
-        for t in self.inner.db.list_tasks()?.into_iter().filter(|t| t.load_error.is_none()) {
-            self.inner.db.delete_task(&t.id)?;
-        }
-        if let Some(mut s) = file.settings {
-            s.paused = self.inner.settings().paused;
-            self.save_settings(s)?;
-        }
-        let mut n = 0;
+        let mut keep: Vec<String> = current.iter().filter(|t| t.load_error.is_some()).map(|t| t.id.clone()).collect();
+        let mut tasks = Vec::new();
+        let now = Utc::now();
         for mut t in file.tasks {
-            t.approved_hash = None;
-            let keep_enabled = t.enabled;
-            t.enabled = false;
-            if crate::safety::validate_task(&t).is_ok() {
-                let mut saved = self.save_task(t, false)?;
-                saved.enabled = keep_enabled; // remembered, but won't run until approved
-                self.inner.db.upsert_task(&saved)?;
-                n += 1;
+            let problem = if keep.contains(&t.id) {
+                Some(
+                    "The current version of this task was saved by a newer Smart Scheduler, so it was kept".to_string(),
+                )
+            } else {
+                crate::safety::validate_task(&t).err()
+            };
+            if let Some(reason) = problem {
+                keep.push(t.id);
+                skipped.push(SkippedTask { name: t.name, reason });
+                continue;
             }
+            if t.id.is_empty() || !ids.insert(t.id.clone()) {
+                t.id = uuid::Uuid::new_v4().to_string();
+            }
+            for s in t.steps.iter_mut().chain(t.on_failure.iter_mut()).filter(|s| s.id.is_empty()) {
+                s.id = uuid::Uuid::new_v4().to_string();
+            }
+            t.approved_hash = None; // "enabled" is remembered, but it won't run until approved
+            (t.last_run_at, t.last_status, t.next_run_at) = (None, None, None);
+            t.updated_at = Some(now);
+            tasks.push(t);
         }
+        if tasks.is_empty() && !skipped.is_empty() {
+            self.log_skipped("Restore", &skipped);
+            bail!(
+                "Nothing was restored: none of the tasks in this backup can be used. \"{}\": {}",
+                skipped[0].name,
+                skipped[0].reason
+            );
+        }
+        let settings = match file.settings {
+            Some(mut s) => {
+                s.paused = self.inner.settings().paused;
+                Self::tidy_settings(&mut s)?;
+                Some(s)
+            }
+            None => None,
+        };
+        if !current.is_empty() {
+            let copy = serde_json::to_string_pretty(&self.export(None, true)?)?;
+            std::fs::write(self.inner.data_dir.join(BEFORE_RESTORE), copy)
+                .map_err(|e| anyhow!("Nothing was changed: your current tasks couldn't be saved first ({e})"))?;
+        }
+        self.inner.db.replace_all(&tasks, &keep, settings.as_ref())?;
+        if let Some(s) = settings {
+            *self.inner.settings.write().unwrap_or_else(|e| e.into_inner()) = s;
+            self.inner.host.changed(Change::Settings);
+        }
+        self.log_skipped("Restore", &skipped);
         self.inner.event(
             LogLevel::Warning,
-            &format!("Restored {n} task(s) from backup — review and approve them to run"),
+            &format!(
+                "Restored {} task(s) from backup — review and approve them to run. The previous ones are in {BEFORE_RESTORE} in the data folder",
+                tasks.len()
+            ),
             None,
         );
         self.inner.task_changed();
-        Ok(n)
+        Ok(ImportReport { count: tasks.len(), skipped })
     }
 
     /// Stop everything (app is quitting). Running runs are cancelled.

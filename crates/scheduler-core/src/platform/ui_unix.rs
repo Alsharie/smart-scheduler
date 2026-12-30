@@ -5,7 +5,9 @@ use std::time::Duration;
 use anyhow::{bail, Result};
 use tokio_util::sync::CancellationToken;
 
-use crate::model::{ControlOp, ControlTarget, KeyboardOp, MouseOp, PickedTarget, WindowTarget};
+use crate::model::{Action, ControlOp, ControlTarget, KeyboardOp, MouseOp, PickedTarget, WindowTarget};
+
+use crate::record::Recording;
 
 const UNSUPPORTED: &str = "Controlling other apps is only available on Windows for now";
 
@@ -48,5 +50,9 @@ pub fn pick_key() -> Option<PickKey> {
 }
 
 pub fn target_at_cursor(_verify: bool) -> Result<Option<PickedTarget>> {
+    bail!(UNSUPPORTED)
+}
+
+pub fn record(_stop: &dyn Fn() -> bool, _progress: &mut dyn FnMut(usize, Option<&Action>)) -> Result<Recording> {
     bail!(UNSUPPORTED)
 }

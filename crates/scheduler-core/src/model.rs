@@ -3,14 +3,14 @@
 //! Everything is serialized in camelCase with an internal `type` tag so the
 //! TypeScript side can mirror these types one-to-one (see `src/lib/types.ts`).
 
-use chrono::{DateTime, NaiveDateTime, NaiveTime, Utc};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use serde::{Deserialize, Serialize};
 
 // ---------------------------------------------------------------------------
 // Tasks
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Task {
     #[serde(default)]
@@ -24,8 +24,14 @@ pub struct Task {
     pub triggers: Vec<Trigger>,
     #[serde(default)]
     pub steps: Vec<Step>,
+    /// Run after the task failed, e.g. to send a message. Covered by the approval.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub on_failure: Vec<Step>,
     #[serde(default)]
     pub options: TaskOptions,
+    /// Free labels for finding and grouping tasks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 
     // ---- Maintained by the engine; ignored when the UI saves a task. ----
     #[serde(default)]
@@ -56,8 +62,12 @@ fn yes() -> bool {
 impl Task {
     /// True when the steps the user approved are exactly the steps stored now.
     pub fn is_approved(&self) -> bool {
-        self.load_error.is_none()
-            && self.approved_hash.as_deref() == Some(crate::safety::approval_hash(&self.steps).as_str())
+        self.load_error.is_none() && self.approved_hash.as_deref() == Some(self.current_hash().as_str())
+    }
+
+    /// Fingerprint of everything the task executes now.
+    pub fn current_hash(&self) -> String {
+        crate::safety::task_hash(&self.steps, &self.on_failure)
     }
 }
 
@@ -78,6 +88,46 @@ pub struct TaskOptions {
     /// Hard limit for the whole run (0 = no limit).
     #[serde(default)]
     pub timeout_secs: u32,
+    /// Last day the task runs on its own.
+    #[serde(default)]
+    pub ends_on: Option<NaiveDate>,
+    /// Don't run on the days off listed in Settings.
+    #[serde(default)]
+    pub skip_days_off: bool,
+    /// Further days on which this task doesn't run.
+    #[serde(default)]
+    pub skip_dates: Vec<DayOff>,
+}
+
+/// A day, or several in a row, on which tasks don't run on their own.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DayOff {
+    #[serde(default)]
+    pub name: String,
+    pub from: NaiveDate,
+    /// Last day, inclusive.
+    pub to: NaiveDate,
+    /// Same dates every year.
+    #[serde(default)]
+    pub yearly: bool,
+}
+
+impl DayOff {
+    pub fn covers(&self, day: NaiveDate) -> bool {
+        if !self.yearly {
+            return (self.from..=self.to).contains(&day);
+        }
+        let length = self.to - self.from;
+        // The range may have begun late last year.
+        [day.year(), day.year() - 1].into_iter().any(|y| {
+            // February 29 counts as March 1 in other years.
+            let start = self.from.with_year(y).or_else(|| {
+                NaiveDate::from_ymd_opt(y, self.from.month(), self.from.day() - 1).map(|d| d + Duration::days(1))
+            });
+            start.is_some_and(|s| (s..=s + length).contains(&day))
+        })
+    }
 }
 
 fn default_retry_delay() -> u32 {
@@ -86,7 +136,16 @@ fn default_retry_delay() -> u32 {
 
 impl Default for TaskOptions {
     fn default() -> Self {
-        Self { retry_count: 0, retry_delay_secs: 30, run_missed: false, allow_overlap: false, timeout_secs: 0 }
+        Self {
+            retry_count: 0,
+            retry_delay_secs: 30,
+            run_missed: false,
+            allow_overlap: false,
+            timeout_secs: 0,
+            ends_on: None,
+            skip_days_off: false,
+            skip_dates: Vec::new(),
+        }
     }
 }
 
@@ -182,11 +241,28 @@ pub enum Trigger {
     /// Run every N minutes/hours/days, aligned to `start_at` (local).
     Interval { every: u32, unit: IntervalUnit, start_at: NaiveDateTime },
     /// Every day at a time.
-    Daily { time: NaiveTime },
+    Daily {
+        time: NaiveTime,
+        /// Further times on the same day.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        more_times: Vec<NaiveTime>,
+    },
     /// On selected days of the week at a time.
-    Weekly { days: Vec<u8>, time: NaiveTime },
+    Weekly {
+        days: Vec<u8>,
+        time: NaiveTime,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        more_times: Vec<NaiveTime>,
+        /// 2 = every second week, counted from the week (Sunday to Saturday) of `starts_on`.
+        #[serde(default = "one")]
+        every: u32,
+        #[serde(default)]
+        starts_on: Option<NaiveDate>,
+    },
     /// On a day of the month (1-31, or -1 for the last day) at a time.
     Monthly { day: i8, time: NaiveTime },
+    /// On e.g. the first Monday of the month: `week` is 1-4, or -1 for the last one.
+    MonthlyWeekday { week: i8, weekday: u8, time: NaiveTime },
     /// Once a year on month/day at a time.
     Yearly { month: u8, day: u8, time: NaiveTime },
     /// Classic 5-field cron expression (min hour dom mon dow).
@@ -256,6 +332,10 @@ pub enum Trigger {
     Session { event: SessionEvent },
 }
 
+fn one() -> u32 {
+    1
+}
+
 fn default_battery_threshold() -> u8 {
     20
 }
@@ -277,6 +357,7 @@ impl Trigger {
                 | Trigger::Daily { .. }
                 | Trigger::Weekly { .. }
                 | Trigger::Monthly { .. }
+                | Trigger::MonthlyWeekday { .. }
                 | Trigger::Yearly { .. }
                 | Trigger::Cron { .. }
         )
@@ -1261,6 +1342,10 @@ pub struct Settings {
     pub permissions: Permissions,
     /// Look for a new version on startup and once a day (the desktop shell does the checking).
     pub auto_check_updates: bool,
+    /// Holidays and vacations; tasks with "Skip my days off" don't run on them.
+    pub days_off: Vec<DayOff>,
+    /// Interface language: "en" | "ar"
+    pub language: String,
 }
 
 impl Default for Settings {
@@ -1279,6 +1364,8 @@ impl Default for Settings {
             emergency_hotkey: "CommandOrControl+Alt+Shift+X".into(),
             launcher_hotkey: "CommandOrControl+Alt+Space".into(),
             paused: false,
+            days_off: Vec::new(),
+            language: "en".into(),
             permissions: Permissions::default(),
             auto_check_updates: true,
         }
@@ -1355,6 +1442,30 @@ pub struct PickedTarget {
     pub screen_y: i32,
     pub window_x: i32,
     pub window_y: i32,
+}
+
+/// A task that was deleted but can still be brought back.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletedTask {
+    pub id: String,
+    pub name: String,
+    pub deleted_at: DateTime<Utc>,
+}
+
+/// What an import or restore did.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportReport {
+    pub count: usize,
+    pub skipped: Vec<SkippedTask>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkippedTask {
+    pub name: String,
+    pub reason: String,
 }
 
 /// A question an "Ask" step is waiting on.

@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chrono::{Local, Timelike};
-use scheduler_core::engine::{Engine, StartOptions};
+use scheduler_core::engine::{BackupFile, Engine, StartOptions};
 use scheduler_core::host::{Change, Host};
 use scheduler_core::model::*;
 
@@ -32,23 +32,7 @@ fn step(action: Action) -> Step {
 }
 
 fn task(name: &str, triggers: Vec<Trigger>, steps: Vec<Step>) -> Task {
-    Task {
-        id: String::new(),
-        name: name.into(),
-        description: String::new(),
-        enabled: true,
-        triggers,
-        steps,
-        options: TaskOptions::default(),
-        approved_hash: None,
-        created_at: None,
-        updated_at: None,
-        last_run_at: None,
-        last_status: None,
-        next_run_at: None,
-        approved: false,
-        load_error: None,
-    }
+    Task { name: name.into(), enabled: true, triggers, steps, ..Default::default() }
 }
 
 fn wait_for_run(e: &Engine, run_id: i64, timeout: Duration) -> Run {
@@ -161,7 +145,7 @@ fn unapproved_or_changed_tasks_do_not_run() {
     // Imports never carry approval and arrive disabled.
     let export = e.export(None, false).unwrap();
     assert!(export.tasks.iter().all(|t| t.approved_hash.is_none()));
-    assert_eq!(e.import(export).unwrap(), 1);
+    assert_eq!(e.import(export).unwrap().count, 1);
     let imported = e.list_tasks().unwrap().into_iter().find(|t| t.id != saved.id).unwrap();
     assert!(!imported.enabled && !imported.is_approved());
     e.shutdown();
@@ -798,5 +782,168 @@ fn unreadable_task_is_kept_unchanged_and_never_runs() {
 
     e.delete_task(&saved.id).unwrap(); // the user can still remove it
     assert!(e.get_task(&saved.id).unwrap().is_none());
+    e.shutdown();
+}
+
+fn save_and_run(e: &Engine, t: Task) -> (Run, Vec<RunLog>) {
+    let saved = e.save_task(t, true).unwrap();
+    let id = e.run_now(&saved.id).unwrap().unwrap();
+    (wait_for_run(e, id, Duration::from_secs(20)), e.run_logs(id).unwrap())
+}
+
+fn write_file(path: &std::path::Path, content: &str) -> Step {
+    step(Action::CreateFile { path: path.to_string_lossy().into(), content: content.into(), overwrite: true })
+}
+
+fn failing_step() -> Step {
+    step(Action::RenamePath { path: "Z:/does/not/exist".into(), new_name: "x".into() })
+}
+
+#[test]
+fn failure_steps_run_only_when_the_task_fails() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (e, _) = engine(tmp.path());
+    let note = tmp.path().join("note.txt");
+    let mut t = task("Fails", vec![], vec![failing_step()]);
+    t.on_failure = vec![write_file(&note, "{{task}}: {{error}}")];
+    let (run, logs) = save_and_run(&e, t.clone());
+    assert_eq!(run.status, RunStatus::Failed);
+    let text = std::fs::read_to_string(&note).unwrap();
+    assert!(text.starts_with("Fails: ") && text.len() > 10, "{text}");
+    assert!(logs.iter().any(|l| l.step_name.as_deref().is_some_and(|n| n.starts_with("If it fails › "))), "{logs:#?}");
+    assert_eq!(run.error.as_deref(), text.strip_prefix("Fails: "), "the original error is what's reported");
+
+    // After a time limit too, although that cancels the run itself.
+    std::fs::remove_file(&note).unwrap();
+    t.steps = vec![step(Action::Wait { seconds: 60 })];
+    t.options.timeout_secs = 1;
+    assert_eq!(save_and_run(&e, t.clone()).0.status, RunStatus::Failed);
+    assert!(note.exists());
+
+    // Not when it works, and not when the user stops it.
+    std::fs::remove_file(&note).unwrap();
+    t.steps = vec![step(Action::Wait { seconds: 0 })];
+    assert_eq!(save_and_run(&e, t.clone()).0.status, RunStatus::Success);
+    t.steps = vec![step(Action::Wait { seconds: 60 })];
+    t.options.timeout_secs = 0;
+    let saved = e.save_task(t, true).unwrap();
+    let id = e.run_now(&saved.id).unwrap().unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(e.cancel_run(id));
+    assert_eq!(wait_for_run(&e, id, Duration::from_secs(5)).status, RunStatus::Cancelled);
+    assert!(!note.exists());
+
+    // They need approval like any other step.
+    let mut changed = e.get_task(&saved.id).unwrap().unwrap();
+    changed.on_failure = vec![write_file(&note, "changed")];
+    assert!(!e.save_task(changed, false).unwrap().is_approved());
+    e.shutdown();
+}
+
+#[test]
+fn a_run_with_errors_is_reported() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (e, host) = engine(tmp.path());
+    let mut soft = failing_step();
+    soft.continue_on_error = true;
+    let (run, _) = save_and_run(&e, task("Half", vec![], vec![soft, step(Action::Wait { seconds: 0 })]));
+    assert_eq!(run.status, RunStatus::Partial);
+    assert!(wait_until(Duration::from_secs(3), || !host.notes.lock().unwrap().is_empty()));
+    let notes = host.notes.lock().unwrap().clone();
+    assert!(notes[0].0.contains("Half") && notes[0].0.contains("errors"), "{notes:?}");
+    e.shutdown();
+}
+
+#[test]
+fn restore_is_all_or_nothing_and_says_what_it_skipped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (e, _) = engine(tmp.path());
+    let wait = || vec![step(Action::Wait { seconds: 0 })];
+    let keep = e.save_task(task("Keep me", vec![], wait()), true).unwrap();
+    let keep = e.get_task(&keep.id).unwrap().unwrap();
+    let file = |tasks: serde_json::Value| {
+        let text = serde_json::json!({ "app": "smart-scheduler", "version": 1, "exportedAt": "2026-01-01T00:00:00Z", "tasks": tasks });
+        BackupFile::parse(&text.to_string()).unwrap()
+    };
+    let good = |id: &str, name: &str| serde_json::json!({ "id": id, "name": name, "enabled": true, "triggers": [], "steps": [] });
+
+    // Nothing usable: the current tasks stay as they were, approval included.
+    let nameless = serde_json::json!({ "id": "n", "name": " ", "enabled": true, "triggers": [], "steps": [] });
+    assert!(e.restore(file(serde_json::json!([nameless]))).is_err());
+    assert_eq!(e.list_tasks().unwrap(), vec![keep.clone()]);
+
+    // Two good ones (sharing an id), one from a newer version, one invalid.
+    let newer = serde_json::json!({ "id": "x", "name": "Newer", "enabled": true, "triggers": [], "steps": [{ "action": { "type": "teleport" } }] });
+    let mixed = serde_json::json!([good("a", "One"), good("a", "Two"), newer, nameless]);
+    let report = e.restore(file(mixed.clone())).unwrap();
+    assert_eq!(report.count, 2);
+    let skipped: Vec<&str> = report.skipped.iter().map(|s| s.name.as_str()).collect();
+    assert!(skipped.contains(&"Newer") && skipped.len() == 2, "{:?}", report.skipped);
+    assert!(report.skipped.iter().any(|s| s.reason.contains("teleport")), "{:?}", report.skipped);
+    let mut names: Vec<String> = e.list_tasks().unwrap().into_iter().map(|t| t.name).collect();
+    names.sort();
+    assert_eq!(names, ["One", "Two"]);
+    // What was there before can be brought back.
+    assert!(std::fs::read_to_string(tmp.path().join("data/before-last-restore.json")).unwrap().contains("Keep me"));
+    assert!(e.undelete_task(&keep.id).unwrap().is_approved());
+
+    // Importing reports the same way.
+    let report = e.import(file(mixed)).unwrap();
+    assert_eq!((report.count, report.skipped.len()), (2, 2));
+    e.shutdown();
+}
+
+#[test]
+fn deleted_tasks_come_back_and_days_off_are_skipped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (e, _) = engine(tmp.path());
+    let today = Local::now().date_naive();
+    let daily = Trigger::Daily { time: "12:00:00".parse().unwrap(), more_times: vec![] };
+    let mut t = task("Daily", vec![daily], vec![step(Action::Wait { seconds: 0 })]);
+    t.options.skip_days_off = true;
+    t.tags = vec![" Work ".into(), "work".into(), "".into()];
+    let saved = e.save_task(t, true).unwrap();
+    assert_eq!(saved.tags, ["Work"]);
+    e.set_tag(&saved.id, "Home", true).unwrap();
+    e.set_tag(&saved.id, "WORK", false).unwrap();
+    let tagged = e.get_task(&saved.id).unwrap().unwrap();
+    assert!(tagged.is_approved() && tagged.tags == ["Home"]);
+
+    // Adding days off moves the next run, and removing them moves it back.
+    let mut s = e.settings();
+    let week = chrono::Duration::days(7);
+    s.days_off = vec![DayOff { name: "Vacation".into(), from: today, to: today + week, yearly: false }];
+    let s = e.save_settings(s).unwrap();
+    let day = |e: &Engine| {
+        let next = e.get_task(&saved.id).unwrap().unwrap().next_run_at.unwrap();
+        next.with_timezone(&Local).date_naive()
+    };
+    assert_eq!(day(&e), today + week + chrono::Duration::days(1));
+    e.save_settings(Settings { days_off: vec![], ..s }).unwrap();
+    assert!(day(&e) <= today + chrono::Duration::days(1));
+
+    e.delete_task(&saved.id).unwrap();
+    assert!(e.run_now(&saved.id).is_err());
+    assert_eq!(e.list_deleted().unwrap().len(), 1);
+    let back = e.undelete_task(&saved.id).unwrap();
+    assert!(back.is_approved() && back.enabled);
+    assert!(e.get_task(&saved.id).unwrap().unwrap().next_run_at.is_some());
+    e.delete_task(&saved.id).unwrap();
+    e.purge_task(&saved.id).unwrap();
+    assert!(e.undelete_task(&saved.id).is_err());
+    e.shutdown();
+}
+
+#[test]
+fn history_exports_as_a_safe_table() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (e, _) = engine(tmp.path());
+    save_and_run(&e, task("=1+1, \"quoted\"", vec![], vec![step(Action::Wait { seconds: 0 })]));
+    let csv = e.history_csv(&RunFilter::default()).unwrap();
+    let lines: Vec<&str> = csv.trim_end().split("\r\n").collect();
+    assert_eq!(lines.len(), 2, "{csv}");
+    assert!(lines[1].contains("\"'=1+1, \"\"quoted\"\"\"") && lines[1].contains("success"), "{csv}");
+    let none = RunFilter { status: Some(RunStatus::Failed), ..Default::default() };
+    assert_eq!(e.history_csv(&none).unwrap().trim_end().split("\r\n").count(), 1);
     e.shutdown();
 }

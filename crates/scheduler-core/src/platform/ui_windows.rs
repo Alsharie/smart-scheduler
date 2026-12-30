@@ -51,6 +51,10 @@ const LAUNCH_WAIT: Duration = Duration::from_secs(30);
 const UIA_TIMEOUT_MS: u32 = 5_000;
 const UIA_E_TIMEOUT: i32 = 0x8013_1505_u32 as i32;
 
+#[path = "record_windows.rs"]
+mod record;
+pub use record::record;
+
 // ------------------------------------------------------------------ helpers
 
 /// Real pixels on every monitor while this is alive, whatever the host process uses.
@@ -1115,39 +1119,78 @@ pub fn pick_key() -> Option<PickKey> {
     }
 }
 
-/// Describe what's under the pointer. `None` over Smart Scheduler itself. With
-/// `verify`, also works out the smallest description that finds it again (slower).
-pub fn target_at_cursor(verify: bool) -> Result<Option<PickedTarget>> {
-    let _dpi = DpiScope::new();
-    let mut p = POINT::default();
-    // SAFETY: `p` is a valid out pointer.
-    unsafe { GetCursorPos(&mut p).context("reading the mouse position")? };
+/// Something under the pointer, as its app describes it.
+#[derive(Clone)]
+struct Seen {
+    hwnd: HWND,
+    pid: u32,
+    window: WindowTarget,
+    window_title: String,
+    label: String,
+    kind: &'static str,
+    /// A document or web page rather than one item.
+    is_page: bool,
+    control: ControlTarget,
+    outline: Option<RECT>,
+}
+
+impl Seen {
+    fn is_button(&self) -> bool {
+        CLICKABLE.contains(&self.kind)
+    }
+
+    /// Whether going by the app's description, which presses the element's middle, presses
+    /// what is at `p`. Something without a kind may be a surface with several buttons drawn
+    /// on it; that has to be recognised by its look.
+    fn stands_for(&self, p: POINT) -> bool {
+        if self.is_button() || self.kind == "edit" {
+            return true;
+        }
+        let px = |n: i32| n * dpi_of(self.hwnd) as i32 / 96;
+        !self.kind.is_empty()
+            && self.outline.is_some_and(|r| {
+                (p.x - (r.left + r.right) / 2).abs() <= px(32) && (p.y - (r.top + r.bottom) / 2).abs() <= px(18)
+            })
+    }
+}
+
+fn window_target(hwnd: HWND, process: String) -> WindowTarget {
+    // These host many unrelated windows, so the program alone says nothing.
+    let shared = matches!(process.as_str(), "applicationframehost.exe" | "explorer.exe");
+    WindowTarget { process, title: if shared { window_title(hwnd) } else { String::new() } }
+}
+
+/// What starts the app. Store apps can't be started from their file, and Explorer hosts other things.
+fn launch_path(pid: u32, target: &WindowTarget) -> String {
+    let path = process_path(pid).unwrap_or_default();
+    if target.title.is_empty() && !path.to_lowercase().contains("\\windowsapps\\") {
+        path
+    } else {
+        String::new()
+    }
+}
+
+/// `None` over Smart Scheduler itself.
+fn describe_at(uia: &IUIAutomation, p: POINT) -> Result<Option<Seen>> {
     let hwnd = root_window_at(p);
     let pid = window_pid(hwnd);
     if hwnd.is_invalid() || pid == std::process::id() {
         return Ok(None);
     }
-    let (Some(process), Some(r)) = (process_name(pid), window_rect(hwnd)) else { return Ok(None) };
-    let window_title = window_title(hwnd);
-    // These host many unrelated windows, so the program alone says nothing.
-    let shared = matches!(process.as_str(), "applicationframehost.exe" | "explorer.exe");
-    let mut out = PickedTarget {
-        window: WindowTarget { process, title: if shared { window_title.clone() } else { String::new() } },
-        window_title,
-        screen_x: p.x,
-        screen_y: p.y,
-        window_x: p.x - r.left,
-        window_y: p.y - r.top,
-        ..Default::default()
+    let Some(process) = process_name(pid) else { return Ok(None) };
+    let mut seen = Seen {
+        hwnd,
+        pid,
+        window: window_target(hwnd, process),
+        window_title: window_title(hwnd),
+        label: String::new(),
+        kind: "",
+        is_page: false,
+        control: ControlTarget::default(),
+        outline: None,
     };
-    let uia = automation()?;
     // SAFETY: COM calls on live interfaces.
-    let Ok(mut e) = (unsafe { uia.ElementFromPoint(p) }) else {
-        if verify {
-            finish_pick(hwnd, pid, p, None, &mut out);
-        }
-        return Ok(Some(out));
-    };
+    let Ok(mut e) = (unsafe { uia.ElementFromPoint(p) }) else { return Ok(Some(seen)) };
     if !CLICKABLE.contains(&kind_of(&e)) {
         // The pointer is usually over the label or icon inside a button.
         if let Ok(walker) = unsafe { uia.ControlViewWalker() } {
@@ -1162,15 +1205,48 @@ pub fn target_at_cursor(verify: bool) -> Result<Option<PickedTarget>> {
             }
         }
     }
-    out.label = name_of(&e);
-    let (id, kind) = (id_of(&e), kind_of(&e).to_string());
+    seen.label = name_of(&e);
+    seen.kind = kind_of(&e);
+    // SAFETY: property reads on a live element.
+    unsafe {
+        seen.is_page = e.CurrentControlType().is_ok_and(|t| t == UIA_DocumentControlTypeId);
+        seen.outline = e.CurrentBoundingRectangle().ok().filter(|r| r.right > r.left && r.bottom > r.top);
+    }
+    let (id, kind) = (id_of(&e), seen.kind.to_string());
     // The text may change (a clock, a counter) or be translated, so prefer the id alone.
-    out.control = if id.is_empty() {
-        ControlTarget { id, name: out.label.clone(), kind, ..Default::default() }
+    seen.control = if id.is_empty() {
+        ControlTarget { id, name: seen.label.clone(), kind, ..Default::default() }
     } else {
         ControlTarget { id, kind, ..Default::default() }
     };
-    if verify && out.control.has_identity() {
+    Ok(Some(seen))
+}
+
+/// Describe what's under the pointer. `None` over Smart Scheduler itself. With
+/// `verify`, also works out the smallest description that finds it again (slower).
+pub fn target_at_cursor(verify: bool) -> Result<Option<PickedTarget>> {
+    let _dpi = DpiScope::new();
+    let mut p = POINT::default();
+    // SAFETY: `p` is a valid out pointer.
+    unsafe { GetCursorPos(&mut p).context("reading the mouse position")? };
+    let uia = automation()?;
+    let Some(seen) = describe_at(&uia, p)? else { return Ok(None) };
+    let Some(r) = window_rect(seen.hwnd) else { return Ok(None) };
+    let mut out = PickedTarget {
+        window: seen.window.clone(),
+        window_title: seen.window_title.clone(),
+        control: seen.control.clone(),
+        label: seen.label.clone(),
+        screen_x: p.x,
+        screen_y: p.y,
+        window_x: p.x - r.left,
+        window_y: p.y - r.top,
+        ..Default::default()
+    };
+    if !verify {
+        return Ok(Some(out));
+    }
+    if out.control.has_identity() {
         let windows = visible_windows(&out.window);
         let count = |c: &ControlTarget| find_controls(&uia, &windows, c).map_or(0, |f| f.len());
         out.matches = count(&out.control);
@@ -1182,25 +1258,26 @@ pub fn target_at_cursor(verify: bool) -> Result<Option<PickedTarget>> {
             }
         }
     }
-    if verify {
-        // Only a button's own outline is worth remembering, not a whole page or panel.
-        let outline = CLICKABLE.contains(&kind_of(&e)).then(|| unsafe { e.CurrentBoundingRectangle() }.ok()).flatten();
-        finish_pick(hwnd, pid, p, outline, &mut out);
-    }
+    finish_pick(&seen, p, &mut out);
     Ok(Some(out))
 }
 
 /// Add what the pick needs to work later: the button's look, and where the app starts from.
-fn finish_pick(hwnd: HWND, pid: u32, p: POINT, outline: Option<RECT>, out: &mut PickedTarget) {
-    let target = out.window.clone();
-    let w =
-        Win { hwnd, pid, process: target.process.clone(), title: out.window_title.clone(), visible: true, main: true };
-    remember_look(&w, p, outline, &target, out);
-    // Store apps can't be started from their file, and Explorer hosts other things.
-    let path = process_path(pid).unwrap_or_default();
-    if target.title.is_empty() && !path.to_lowercase().contains("\\windowsapps\\") {
-        out.launch = path;
+fn finish_pick(seen: &Seen, p: POINT, out: &mut PickedTarget) {
+    let w = Win {
+        hwnd: seen.hwnd,
+        pid: seen.pid,
+        process: seen.window.process.clone(),
+        title: seen.window_title.clone(),
+        visible: true,
+        main: true,
+    };
+    // Only a button's own outline is worth remembering, not a whole page or panel.
+    remember_look(&w, p, seen.outline.filter(|_| seen.is_button()), &seen.window, out);
+    if !out.control.picture.is_empty() && !seen.stands_for(p) {
+        out.control.picture_only = true;
     }
+    out.launch = launch_path(seen.pid, &seen.window);
 }
 
 #[cfg(test)]

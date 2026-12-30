@@ -14,6 +14,16 @@ pub fn approval_hash(steps: &[Step]) -> String {
     hex::encode(Sha256::digest(&bytes))
 }
 
+/// Like [`approval_hash`], including the steps that run when the task fails. Tasks without
+/// such steps keep the fingerprint they were approved with before those existed.
+pub fn task_hash(steps: &[Step], on_failure: &[Step]) -> String {
+    if on_failure.is_empty() {
+        return approval_hash(steps);
+    }
+    let both = serde_json::json!({ "steps": canonical_steps(steps), "onFailure": canonical_steps(on_failure) });
+    hex::encode(Sha256::digest(both.to_string().as_bytes()))
+}
+
 /// Only the executable content (actions, conditions, flags), not cosmetic ids or
 /// names, including the steps nested inside If / For each blocks.
 fn canonical_steps(steps: &[Step]) -> serde_json::Value {
@@ -205,7 +215,14 @@ pub fn validate_task(task: &Task) -> Result<(), String> {
     for (i, trigger) in task.triggers.iter().enumerate() {
         crate::schedule::validate(trigger).map_err(|e| format!("Trigger {}: {e}", i + 1))?;
     }
-    validate_steps(&task.steps, "", 0, 0)
+    if task.tags.len() > 20 || task.tags.iter().any(|t| t.chars().count() > 40) {
+        return Err("Use at most 20 tags of up to 40 characters".into());
+    }
+    if task.options.skip_dates.iter().any(|d| d.to < d.from) {
+        return Err("A day off ends before it starts".into());
+    }
+    validate_steps(&task.steps, "", 0, 0)?;
+    validate_steps(&task.on_failure, "", 0, 0).map_err(|e| format!("If it fails: {e}"))
 }
 
 /// Step labels match the UI: "2.1" inside step 2; Otherwise continues after

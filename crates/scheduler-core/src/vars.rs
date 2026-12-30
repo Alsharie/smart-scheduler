@@ -14,6 +14,7 @@
 //! | `{{stepN.exitCode}}` `{{stepN.ok}}` | exit code · true/false               |
 //! | `{{stepN.json.a.b.0}}`        | a field from step N's JSON output          |
 //! | `{{prev.…}}`                  | same, for the previous step                |
+//! | `{{error}}`                   | why the task failed ("If it fails" steps)  |
 //! | `{{secret:NAME}}`             | a saved secret — web requests only         |
 //!
 //! *Dynamic* values (files, processes, step outputs) can contain anything, so
@@ -48,6 +49,8 @@ pub struct RunContext {
     /// Results of top-level steps, keyed by 1-based step number.
     pub steps: HashMap<usize, StepVars>,
     pub prev: Option<StepVars>,
+    /// Why the task failed, for its "If it fails" steps.
+    pub error: Option<String>,
 }
 
 const STATIC_KEYS: [&str; 9] = ["date", "time", "datetime", "year", "month", "day", "task", "trigger", "home"];
@@ -114,6 +117,7 @@ fn dynamic_value(key: &str, ctx: &RunContext) -> Option<String> {
                 std::path::Path::new(&f).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
             );
         }
+        "error" => return Some(ctx.error.clone().unwrap_or_default()),
         "process" => return Some(ctx.process.clone().unwrap_or_default()),
         "drive" => return Some(ctx.drive.clone().unwrap_or_default()),
         "driveLabel" => return Some(ctx.drive_label.clone().unwrap_or_default()),
@@ -140,7 +144,16 @@ fn dynamic_value(key: &str, ctx: &RunContext) -> Option<String> {
 fn is_dynamic_key(key: &str) -> bool {
     matches!(
         key,
-        "file" | "fileName" | "process" | "drive" | "driveLabel" | "item" | "itemName" | "itemStem" | "itemIndex"
+        "error"
+            | "file"
+            | "fileName"
+            | "process"
+            | "drive"
+            | "driveLabel"
+            | "item"
+            | "itemName"
+            | "itemStem"
+            | "itemIndex"
     ) || key.starts_with("prev.")
         || key.strip_prefix("step").and_then(|r| r.split_once('.')).is_some_and(|(n, _)| n.parse::<usize>().is_ok())
 }

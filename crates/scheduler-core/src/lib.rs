@@ -13,6 +13,7 @@ pub mod model;
 pub mod monitors;
 pub mod picture;
 pub mod platform;
+pub mod record;
 pub mod safety;
 pub mod schedule;
 pub mod secrets;

@@ -35,7 +35,7 @@ class Fixture : Form {
     var b = new Button { Name = name, Text = text, Left = left, Top = 40, Width = 90 }; b.Click += onClick; Controls.Add(b); return b;
   }
   Fixture() {
-    Text = "SS Fixture Window"; Width = 420; Height = 380; StartPosition = FormStartPosition.CenterScreen;
+    Text = "SS Fixture Window"; Width = 420; Height = 380; StartPosition = FormStartPosition.Manual; Left = 60; Top = 40; // away from pop-ups
     Controls.Add(status); Controls.Add(box);
     Make("press", "Press me", 10, (s, e) => status.Text = "pressed " + (++presses));
     Make("twinA", "Twin", 110, null); Make("twinB", "Twin", 210, null);
@@ -51,7 +51,7 @@ class Fixture : Form {
       if (e.X >= 20 + offset && e.X < 80 + offset) { stop = !stop; status.Text = "canvas " + (++looks); } else status.Text = "canvas missed";
       canvas.Invalidate();
     };
-    Make("shift", "Shift", 10, (s, e) => { offset = 120; stop = true; canvas.Invalidate(); Left += 90; Top += 40; }).Top = 325;
+    Make("shift", "Shift", 10, (s, e) => { offset = 120; stop = true; canvas.Invalidate(); Left += 30; Top += 20; }).Top = 325;
     tray.MouseClick += (s, e) => { Show(); WindowState = FormWindowState.Normal; Activate(); };
     FormClosing += (s, e) => { if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); } };
     FormClosed += (s, e) => tray.Dispose();
@@ -102,6 +102,59 @@ fn control(c: ControlTarget, op: ControlOp, text: &str, secs: u64) -> anyhow::Re
 fn read(id: &str) -> String {
     std::thread::sleep(Duration::from_millis(300));
     control(by_id(id), ControlOp::Read, "", 3).unwrap().1.unwrap()
+}
+
+/// Do things like a person would while recording, then run the recorded steps.
+fn record_and_replay(c: &CancellationToken, canvas_y: i32) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let pause = |ms| std::thread::sleep(Duration::from_millis(ms));
+    let click = |op, x, y| {
+        ui::mouse(MouseOp::Move, x, y, &target(), c).unwrap();
+        pause(350);
+        ui::mouse(op, x, y, &target(), c).unwrap();
+        pause(900);
+    };
+    let box_text = read("box");
+    let stop = AtomicBool::new(false);
+    let recording = std::thread::scope(|s| {
+        let recorder = s.spawn(|| ui::record(&|| stop.load(Ordering::SeqCst), &mut |_, _| {}));
+        pause(800);
+        click(MouseOp::Click, 60, 82);
+        click(MouseOp::Click, 60, 130);
+        ui::keyboard(KeyboardOp::Press, "Ctrl+End, 1, 2, Backspace", &target(), c).unwrap();
+        pause(300);
+        click(MouseOp::RightClick, 200, 230);
+        click(MouseOp::Click, 188, canvas_y);
+        stop.store(true, Ordering::SeqCst);
+        recorder.join().unwrap().unwrap()
+    });
+    eprintln!("{:#?}", recording.actions.iter().map(Action::describe).collect::<Vec<_>>());
+    assert_eq!(read("box"), format!("{box_text}1"));
+    let [press, field, end, text, right, look] = recording.actions.as_slice() else {
+        panic!("{:#?}", recording.actions)
+    };
+    assert!(matches!(press, Action::UseControl { control, .. } if control.id == "press"), "{press:?}");
+    assert!(matches!(field, Action::UseControl { control, .. } if control.id == "box"), "{field:?}");
+    assert!(matches!(end, Action::Keyboard { op: KeyboardOp::Press, value, .. } if value == "Ctrl+End"), "{end:?}");
+    assert!(matches!(text, Action::Keyboard { op: KeyboardOp::Type, value, .. } if value == "1"), "{text:?}");
+    assert!(matches!(right, Action::Mouse { op: MouseOp::RightClick, x: 200, y: 230, .. }), "{right:?}");
+    let Action::UseControl { control: by_look, .. } = look else { panic!("{look:?}") };
+    assert!(!by_look.has_identity() && !by_look.picture.is_empty(), "{by_look:?}");
+    let press_count = |s: String| s.rsplit(' ').next().unwrap().parse::<u32>().unwrap();
+
+    // The recorded click changed the self-drawn button, so it isn't pressed until it looks
+    // like it did.
+    assert!(control(by_look.clone(), ControlOp::Click, "", 0).is_err());
+    ui::mouse(MouseOp::Click, 188, canvas_y, &target(), c).unwrap();
+    let before = press_count({
+        control(by_id("press"), ControlOp::Click, "", 3).unwrap();
+        read("status")
+    });
+    let Action::UseControl { control: button, .. } = press else { unreachable!() };
+    control(button.clone(), ControlOp::Click, "", 3).unwrap();
+    assert_eq!(press_count(read("status")), before + 1);
+    control(by_look.clone(), ControlOp::Click, "", 3).unwrap();
+    assert!(read("status").starts_with("canvas "), "{}", read("status"));
 }
 
 #[test]
@@ -172,6 +225,7 @@ fn drives_a_real_window() {
     assert!(p.launch.to_lowercase().ends_with("ss-ui-fixture.exe"));
     assert!(!p.control.picture.is_empty());
     assert_eq!(p.picture_matches, 1);
+    assert!(p.control.picture_only, "its id only leads to the middle of the canvas");
     let by_look = ControlTarget { picture_only: true, ..p.control.clone() };
     assert!(ui::control_exists(&target(), &by_look).unwrap());
     let started = std::time::Instant::now();
@@ -203,6 +257,8 @@ fn drives_a_real_window() {
     control(by_look, ControlOp::Click, "", 5).unwrap();
     assert_eq!(read("status"), "canvas 4");
 
+    record_and_replay(&c, find_canvas.unwrap() + 30);
+
     // Minimized, then closed to the tray.
     ui::keyboard(KeyboardOp::Press, "Alt+Space, N", &target(), &c).unwrap();
     std::thread::sleep(Duration::from_millis(600));
@@ -212,7 +268,7 @@ fn drives_a_real_window() {
     let how = ui::show_app(&target(), "", &c).unwrap();
     assert!(how.starts_with("Opened from the tray"), "{how}");
     control(by_id("press"), ControlOp::Click, "", 3).unwrap();
-    assert_eq!(read("status"), "pressed 3");
+    assert!(read("status").starts_with("pressed "));
 
     // Not running at all: the step starts it.
     drop(_app);

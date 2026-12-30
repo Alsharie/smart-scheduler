@@ -40,23 +40,7 @@ fn step(action: Action) -> Step {
 }
 
 fn task(name: &str, triggers: Vec<Trigger>, steps: Vec<Step>) -> Task {
-    Task {
-        id: String::new(),
-        name: name.into(),
-        description: String::new(),
-        enabled: true,
-        triggers,
-        steps,
-        options: TaskOptions::default(),
-        approved_hash: None,
-        created_at: None,
-        updated_at: None,
-        last_run_at: None,
-        last_status: None,
-        next_run_at: None,
-        approved: false,
-        load_error: None,
-    }
+    Task { name: name.into(), enabled: true, triggers, steps, ..Default::default() }
 }
 
 fn wait_for_run(e: &Engine, run_id: i64, timeout: Duration) -> Run {

@@ -38,7 +38,8 @@ fn parse_ts(s: Option<String>) -> Option<DateTime<Utc>> {
     s.and_then(|s| DateTime::parse_from_rfc3339(&s).ok()).map(|d| d.with_timezone(&Utc))
 }
 
-const SCHEMA_VERSION: i32 = 1;
+/// Deleted tasks can be brought back for this long.
+pub const KEEP_DELETED_DAYS: i64 = 30;
 
 impl Db {
     pub fn open(path: &Path) -> Result<Self> {
@@ -115,7 +116,17 @@ impl Db {
                     value TEXT NOT NULL
                 );",
             )?;
-            conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))?;
+            conn.execute_batch("PRAGMA user_version = 1")?;
+        }
+        if version < 2 {
+            conn.execute_batch(
+                "BEGIN;
+                 ALTER TABLE tasks ADD COLUMN on_failure TEXT NOT NULL DEFAULT '[]';
+                 ALTER TABLE tasks ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';
+                 ALTER TABLE tasks ADD COLUMN deleted_at TEXT;
+                 PRAGMA user_version = 2;
+                 COMMIT;",
+            )?;
         }
         Ok(Self { conn: Mutex::new(conn) })
     }
@@ -137,7 +148,9 @@ impl Db {
         let mut problems = Vec::new();
         let triggers = parse_column(&row.get::<_, String>("triggers")?, "triggers", &mut problems);
         let steps = parse_column(&row.get::<_, String>("steps")?, "steps", &mut problems);
+        let on_failure = parse_column(&row.get::<_, String>("on_failure")?, "on_failure", &mut problems);
         let options = parse_column(&row.get::<_, String>("options")?, "options", &mut problems);
+        let tags = parse_column(&row.get::<_, String>("tags")?, "tags", &mut problems);
         let load_error = if problems.is_empty() {
             None
         } else {
@@ -152,7 +165,9 @@ impl Db {
             enabled: row.get::<_, i64>("enabled")? != 0,
             triggers,
             steps,
+            on_failure,
             options,
+            tags,
             approved_hash: row.get("approved_hash")?,
             created_at: parse_ts(row.get("created_at")?),
             updated_at: parse_ts(row.get("updated_at")?),
@@ -168,28 +183,34 @@ impl Db {
 
     pub fn list_tasks(&self) -> Result<Vec<Task>> {
         let conn = self.lock();
-        let mut stmt = conn.prepare("SELECT * FROM tasks ORDER BY created_at")?;
+        let mut stmt = conn.prepare("SELECT * FROM tasks WHERE deleted_at IS NULL ORDER BY created_at")?;
         let rows = stmt.query_map([], Self::row_to_task)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn get_task(&self, id: &str) -> Result<Option<Task>> {
         let conn = self.lock();
-        Ok(conn.query_row("SELECT * FROM tasks WHERE id = ?1", [id], Self::row_to_task).optional()?)
+        Ok(conn
+            .query_row("SELECT * FROM tasks WHERE id = ?1 AND deleted_at IS NULL", [id], Self::row_to_task)
+            .optional()?)
     }
 
     /// Insert or replace the user-editable parts of a task plus engine fields.
     pub fn upsert_task(&self, t: &Task) -> Result<()> {
-        let conn = self.lock();
+        Self::upsert_on(&self.lock(), t)
+    }
+
+    fn upsert_on(conn: &Connection, t: &Task) -> Result<()> {
         conn.execute(
             "INSERT INTO tasks (id, name, description, enabled, triggers, steps, options, approved_hash,
-                                created_at, updated_at, last_run_at, last_status, next_run_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                                created_at, updated_at, last_run_at, last_status, next_run_at, on_failure, tags)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
              ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name, description = excluded.description, enabled = excluded.enabled,
                 triggers = excluded.triggers, steps = excluded.steps, options = excluded.options,
                 approved_hash = excluded.approved_hash, updated_at = excluded.updated_at,
-                next_run_at = excluded.next_run_at",
+                next_run_at = excluded.next_run_at, on_failure = excluded.on_failure, tags = excluded.tags,
+                deleted_at = NULL",
             params![
                 t.id,
                 t.name,
@@ -204,13 +225,67 @@ impl Db {
                 t.last_run_at.map(ts),
                 t.last_status.map(|s| s.as_str()),
                 t.next_run_at.map(ts),
+                serde_json::to_string(&t.on_failure)?,
+                serde_json::to_string(&t.tags)?,
             ],
         )?;
         Ok(())
     }
 
+    /// Hide a task. It can be brought back until [`Db::prune`] removes it for good.
     pub fn delete_task(&self, id: &str) -> Result<()> {
-        self.lock().execute("DELETE FROM tasks WHERE id = ?1", [id])?;
+        self.lock().execute(
+            "UPDATE tasks SET deleted_at = ?2, next_run_at = NULL WHERE id = ?1 AND deleted_at IS NULL",
+            params![id, ts(Utc::now())],
+        )?;
+        Ok(())
+    }
+
+    /// Returns false when there is no such deleted task (any more).
+    pub fn undelete_task(&self, id: &str) -> Result<bool> {
+        let sql = "UPDATE tasks SET deleted_at = NULL WHERE id = ?1 AND deleted_at IS NOT NULL";
+        Ok(self.lock().execute(sql, [id])? > 0)
+    }
+
+    /// Remove a deleted task for good.
+    pub fn purge_task(&self, id: &str) -> Result<()> {
+        self.lock().execute("DELETE FROM tasks WHERE id = ?1 AND deleted_at IS NOT NULL", [id])?;
+        Ok(())
+    }
+
+    /// Deleted tasks that can still be brought back, newest first.
+    pub fn list_deleted(&self) -> Result<Vec<DeletedTask>> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(
+            "SELECT id, name, deleted_at FROM tasks WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC, name",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            let deleted_at = parse_ts(r.get(2)?).unwrap_or_else(Utc::now);
+            Ok(DeletedTask { id: r.get(0)?, name: r.get(1)?, deleted_at })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Replace the current tasks (except `keep`) and the settings, or change nothing at all.
+    pub fn replace_all(&self, tasks: &[Task], keep: &[String], settings: Option<&Settings>) -> Result<()> {
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let now = ts(Utc::now());
+        let current: Vec<String> = {
+            let mut stmt = tx.prepare("SELECT id FROM tasks WHERE deleted_at IS NULL")?;
+            let rows = stmt.query_map([], |r| r.get(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        for id in current.iter().filter(|id| !keep.contains(id)) {
+            tx.execute("UPDATE tasks SET deleted_at = ?2, next_run_at = NULL WHERE id = ?1", params![id, now])?;
+        }
+        for t in tasks {
+            Self::upsert_on(&tx, t)?;
+        }
+        if let Some(s) = settings {
+            Self::save_settings_on(&tx, s)?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -414,7 +489,11 @@ impl Db {
     }
 
     pub fn save_settings(&self, s: &Settings) -> Result<()> {
-        self.lock().execute(
+        Self::save_settings_on(&self.lock(), s)
+    }
+
+    fn save_settings_on(conn: &Connection, s: &Settings) -> Result<()> {
+        conn.execute(
             "INSERT INTO settings (key, value) VALUES ('app', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             [serde_json::to_string(s)?],
@@ -438,16 +517,17 @@ impl Db {
 
     pub fn stats(&self) -> Result<Stats> {
         let conn = self.lock();
-        let tasks: Vec<(bool, Option<String>, String)> = {
-            let mut stmt = conn.prepare("SELECT enabled, approved_hash, steps FROM tasks")?;
-            let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)? != 0, r.get(1)?, r.get(2)?)))?;
+        let tasks: Vec<(bool, Option<String>, String, String)> = {
+            let mut stmt =
+                conn.prepare("SELECT enabled, approved_hash, steps, on_failure FROM tasks WHERE deleted_at IS NULL")?;
+            let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)? != 0, r.get(1)?, r.get(2)?, r.get(3)?)))?;
             rows.collect::<rusqlite::Result<_>>()?
         };
         let needs_approval = tasks
             .iter()
-            .filter(|(_, hash, steps)| {
-                let steps: Vec<Step> = serde_json::from_str(steps).unwrap_or_default();
-                hash.as_deref() != Some(crate::safety::approval_hash(&steps).as_str())
+            .filter(|(_, hash, steps, on_failure)| {
+                let read = |json: &str| -> Vec<Step> { serde_json::from_str(json).unwrap_or_default() };
+                hash.as_deref() != Some(crate::safety::task_hash(&read(steps), &read(on_failure)).as_str())
             })
             .count() as i64;
 
@@ -508,6 +588,8 @@ impl Db {
 
     /// Delete runs, logs and activity older than `days`. Returns runs removed.
     pub fn prune(&self, days: u32) -> Result<usize> {
+        let gone = ts(Utc::now() - Duration::days(KEEP_DELETED_DAYS));
+        self.lock().execute("DELETE FROM tasks WHERE deleted_at < ?1", [&gone])?;
         if days == 0 {
             return Ok(0);
         }
@@ -531,23 +613,40 @@ mod tests {
     use super::*;
 
     fn sample() -> Task {
-        Task {
-            id: "t1".into(),
-            name: "Sample".into(),
-            description: String::new(),
-            enabled: true,
-            triggers: vec![],
-            steps: vec![],
-            options: TaskOptions::default(),
-            approved_hash: None,
-            created_at: None,
-            updated_at: None,
-            last_run_at: None,
-            last_status: None,
-            next_run_at: None,
-            approved: false,
-            load_error: None,
-        }
+        Task { id: "t1".into(), name: "Sample".into(), enabled: true, ..Default::default() }
+    }
+
+    #[test]
+    fn upgrades_an_older_database_and_undoes_deletes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.db");
+        // As version 1 left it: no on_failure, tags or deleted_at.
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE tasks (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+                enabled INTEGER NOT NULL DEFAULT 1, triggers TEXT NOT NULL, steps TEXT NOT NULL, options TEXT NOT NULL,
+                approved_hash TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, last_run_at TEXT,
+                last_status TEXT, next_run_at TEXT);
+             INSERT INTO tasks (id, name, triggers, steps, options, created_at, updated_at) VALUES
+                ('a', 'Old', '[{\"type\":\"weekly\",\"days\":[1],\"time\":\"09:00:00\"}]', '[]', '{}', '', '');
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+        drop(conn);
+        let db = Db::open(&path).unwrap();
+        let old = db.get_task("a").unwrap().unwrap();
+        assert_eq!(old.load_error, None);
+        assert!(matches!(old.triggers[0], Trigger::Weekly { every: 1, starts_on: None, .. }));
+
+        db.delete_task("a").unwrap();
+        assert!(db.list_tasks().unwrap().is_empty() && db.get_task("a").unwrap().is_none());
+        assert_eq!(db.list_deleted().unwrap()[0].name, "Old");
+        assert!(db.undelete_task("a").unwrap());
+        assert_eq!(db.get_task("a").unwrap().unwrap(), old);
+        assert!(!db.undelete_task("a").unwrap());
+        // Opening it again doesn't upgrade twice.
+        drop(db);
+        assert_eq!(Db::open(&path).unwrap().list_tasks().unwrap().len(), 1);
     }
 
     #[test]
